@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-11-30T05:01:53.385Z",
-  "eodUpdatedAt": "2026-11-30T05:01:53.385Z",
+  "updatedAt": "2026-11-30T17:13:08.691Z",
+  "eodUpdatedAt": "2026-11-30T17:13:08.691Z",
   "eodTradingDate": "2026-11-27",
   "holdings": [
     "2330",
@@ -84,9 +84,9 @@
     {
       "code": "3324",
       "name": "雙鴻",
-      "close": 801,
-      "change": -57,
-      "date": "2026-11-27"
+      "close": 872,
+      "change": 71,
+      "date": "2026-11-30"
     },
     {
       "code": "3661",
@@ -167,9 +167,9 @@
     },
     "3324": {
       "code": "3324",
-      "pe": 18,
-      "dividendYield": 1.49,
-      "pbRatio": 5.02
+      "pe": 19.6,
+      "dividendYield": 1.37,
+      "pbRatio": 5.46
     },
     "3661": {
       "code": "3661",
