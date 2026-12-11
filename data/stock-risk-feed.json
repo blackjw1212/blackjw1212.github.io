@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-11T11:33:30.110Z",
-  "eodUpdatedAt": "2026-12-11T11:33:30.110Z",
+  "updatedAt": "2026-12-11T12:45:15.584Z",
+  "eodUpdatedAt": "2026-12-11T12:45:15.584Z",
   "eodTradingDate": "2026-12-11",
   "holdings": [
     "2330",
@@ -196,10 +196,5 @@
     "updatedAt": "2026-12-09T22:00:00.000Z",
     "source": "FRED DGS10 CSV"
   },
-  "errors": [
-    {
-      "source": "TPEX OpenAPI daily close quotes",
-      "message": "terminated"
-    }
-  ]
+  "errors": []
 }
