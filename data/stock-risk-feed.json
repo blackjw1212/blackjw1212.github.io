@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-12-15T17:34:22.842Z",
-  "eodUpdatedAt": "2026-12-15T17:34:22.842Z",
-  "eodTradingDate": "2026-12-14",
+  "updatedAt": "2026-12-16T09:50:07.712Z",
+  "eodUpdatedAt": "2026-12-16T09:50:07.712Z",
+  "eodTradingDate": "2026-12-16",
   "holdings": [
     "2330",
     "2317",
@@ -21,149 +21,149 @@
     {
       "code": "1519",
       "name": "華城",
-      "close": 485.5,
-      "change": 2.5,
-      "date": "2026-12-14"
+      "close": 531,
+      "change": 48,
+      "date": "2026-12-16"
     },
     {
       "code": "2308",
       "name": "台達電",
-      "close": 940,
-      "change": -15,
-      "date": "2026-12-14"
+      "close": 971,
+      "change": 52,
+      "date": "2026-12-16"
     },
     {
       "code": "2317",
       "name": "鴻海",
-      "close": 209,
-      "change": 3,
-      "date": "2026-12-14"
+      "close": 212,
+      "change": 6,
+      "date": "2026-12-16"
     },
     {
       "code": "2330",
       "name": "台積電",
-      "close": 2050,
-      "change": 40,
-      "date": "2026-12-14"
+      "close": 2020,
+      "change": 20,
+      "date": "2026-12-16"
     },
     {
       "code": "2356",
       "name": "英業達",
-      "close": 39.45,
-      "change": -0.5,
-      "date": "2026-12-14"
+      "close": 39.85,
+      "change": 1.15,
+      "date": "2026-12-16"
     },
     {
       "code": "2376",
       "name": "技嘉",
-      "close": 209,
-      "change": -17,
-      "date": "2026-12-14"
+      "close": 221.5,
+      "change": 17.5,
+      "date": "2026-12-16"
     },
     {
       "code": "2382",
       "name": "廣達",
-      "close": 265,
-      "change": 3.5,
-      "date": "2026-12-14"
+      "close": 264,
+      "change": 5.5,
+      "date": "2026-12-16"
     },
     {
       "code": "3017",
       "name": "奇鋐",
-      "close": 2335,
-      "change": 50,
-      "date": "2026-12-14"
+      "close": 2360,
+      "change": 155,
+      "date": "2026-12-16"
     },
     {
       "code": "3231",
       "name": "緯創",
-      "close": 146.5,
-      "change": -2.5,
-      "date": "2026-12-14"
+      "close": 143,
+      "change": 2,
+      "date": "2026-12-16"
     },
     {
       "code": "3324",
       "name": "雙鴻",
-      "close": 765,
-      "change": -43,
-      "date": "2026-12-15"
+      "close": 785,
+      "change": 20,
+      "date": "2026-12-16"
     },
     {
       "code": "3661",
       "name": "世芯-KY",
-      "close": 4040,
-      "change": 275,
-      "date": "2026-12-14"
+      "close": 4495,
+      "change": 405,
+      "date": "2026-12-16"
     },
     {
       "code": "6239",
       "name": "力成",
-      "close": 186.5,
-      "change": -3,
-      "date": "2026-12-14"
+      "close": 184.5,
+      "change": 5,
+      "date": "2026-12-16"
     },
     {
       "code": "6669",
       "name": "緯穎",
-      "close": 1395,
-      "change": -5,
-      "date": "2026-12-14"
+      "close": 1505,
+      "change": 135,
+      "date": "2026-12-16"
     }
   ],
   "valuation": {
     "1519": {
       "code": "1519",
-      "pe": 31.71,
-      "dividendYield": 2.47,
-      "pbRatio": 15.95
+      "pe": 31.55,
+      "dividendYield": 2.48,
+      "pbRatio": 15.87
     },
     "2308": {
       "code": "2308",
-      "pe": 28.23,
-      "dividendYield": 1.23,
-      "pbRatio": 7.67
+      "pe": 27.6,
+      "dividendYield": 1.26,
+      "pbRatio": 7.5
     },
     "2317": {
       "code": "2317",
-      "pe": 12.64,
-      "dividendYield": 3.43,
-      "pbRatio": 1.49
+      "pe": 12.46,
+      "dividendYield": 3.48,
+      "pbRatio": 1.46
     },
     "2330": {
       "code": "2330",
-      "pe": 20.87,
-      "dividendYield": 1.07,
-      "pbRatio": 7.6
+      "pe": 20.36,
+      "dividendYield": 1.1,
+      "pbRatio": 7.41
     },
     "2356": {
       "code": "2356",
-      "pe": 12.93,
-      "dividendYield": 5.07,
-      "pbRatio": 1.75
+      "pe": 12.69,
+      "dividendYield": 5.17,
+      "pbRatio": 1.72
     },
     "2376": {
       "code": "2376",
-      "pe": 5.98,
-      "dividendYield": 5.74,
-      "pbRatio": 1.9
+      "pe": 5.84,
+      "dividendYield": 5.88,
+      "pbRatio": 1.85
     },
     "2382": {
       "code": "2382",
-      "pe": 10.81,
-      "dividendYield": 5.89,
-      "pbRatio": 3.16
+      "pe": 10.55,
+      "dividendYield": 6.03,
+      "pbRatio": 3.08
     },
     "3017": {
       "code": "3017",
-      "pe": 25.81,
-      "dividendYield": 0.89,
-      "pbRatio": 13.69
+      "pe": 24.38,
+      "dividendYield": 0.95,
+      "pbRatio": 12.93
     },
     "3231": {
       "code": "3231",
-      "pe": 9.85,
-      "dividendYield": 3.75,
-      "pbRatio": 1.88
+      "pe": 9.48,
+      "dividendYield": 3.9,
+      "pbRatio": 1.81
     },
     "3324": {
       "code": "3324",
@@ -173,27 +173,27 @@
     },
     "3661": {
       "code": "3661",
-      "pe": 44.72,
-      "dividendYield": 0.81,
-      "pbRatio": 5.47
+      "pe": 45.27,
+      "dividendYield": 0.8,
+      "pbRatio": 5.54
     },
     "6239": {
       "code": "6239",
-      "pe": 15.91,
-      "dividendYield": 2.41,
-      "pbRatio": 2.39
+      "pe": 15.32,
+      "dividendYield": 2.51,
+      "pbRatio": 2.3
     },
     "6669": {
       "code": "6669",
-      "pe": 12.31,
-      "dividendYield": 11.77,
-      "pbRatio": 4.34
+      "pe": 12.09,
+      "dividendYield": 11.99,
+      "pbRatio": 4.26
     }
   },
   "yield10y": {
-    "date": "2026-12-11",
-    "value": 4.88,
-    "updatedAt": "2026-12-11T22:00:00.000Z",
+    "date": "2026-12-14",
+    "value": 4.86,
+    "updatedAt": "2026-12-14T22:00:00.000Z",
     "source": "FRED DGS10 CSV"
   },
   "errors": []
