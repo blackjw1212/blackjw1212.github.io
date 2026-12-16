@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-16T09:50:07.712Z",
-  "eodUpdatedAt": "2026-12-16T09:50:07.712Z",
+  "updatedAt": "2026-12-16T10:32:46.778Z",
+  "eodUpdatedAt": "2026-12-16T10:32:46.778Z",
   "eodTradingDate": "2026-12-16",
   "holdings": [
     "2330",
@@ -167,9 +167,9 @@
     },
     "3324": {
       "code": "3324",
-      "pe": 17.19,
-      "dividendYield": 1.56,
-      "pbRatio": 4.79
+      "pe": 17.64,
+      "dividendYield": 1.52,
+      "pbRatio": 4.92
     },
     "3661": {
       "code": "3661",
