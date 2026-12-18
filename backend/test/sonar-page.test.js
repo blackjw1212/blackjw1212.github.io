@@ -145,7 +145,7 @@ test("頁面公開的 helper 契約", async () => {
   const { app } = await loadPage();
   for (const name of [
     "thresholdFor", "minBlobFracFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
-    "calibrationRatio", "otsu", "detectScreenRect", "detectDepthDir", "depthDirScores", "looksLikeSideScan",
+    "calibrationRatio", "detectScreenRect", "detectDepthDir", "depthDirScores", "looksLikeSideScan",
     "lineFeatures", "columnFeatures", "locateNewest", "scrollVotes", "detectScrollDir", "canonicalize", "canonToCam", "nextDir",
     "estimateBackground", "stripBounds", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
     "rowHits", "staticAlpha", "staticMaskFrom", "exposureWarning", "analyzeFrame", "iou", "smoothDetection", "updateTracker", "shallowCheck",
@@ -286,6 +286,81 @@ test("側掃畫面被中間的黑色水柱切成兩半，仍然框成同一塊�
   assert.equal(app.helpers.looksLikeSideScan(screen), true);
   assert.equal(app.helpers.looksLikeSideScan(sonarImage({ width: 200, height: 200 })), false, "2D 不可以被當成側掃");
   assert.equal(app.helpers.looksLikeSideScan(sonarImage({ width: 200, height: 200, white: true })), false);
+});
+
+// 手機橫拿、魚探在畫面中間偏左，右邊是拿著魚探的手和反光的海面——兩張橫拿的實機截圖
+// 的樣子。dark:true 是深藍調色盤（水層比外面的海面還暗），否則是白底調色盤＋被太陽曬成
+// 灰色的外框。螢幕右側 20% 是調色盤選單。回傳整個螢幕與聲納那一格兩個框。
+function landscapeScene({ dark = false, width = 640, height = 220 } = {}) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 23;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const put = (x, y, c) => { const i = (y * width + x) * 4; data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255; };
+  const bz = { x0: 150, y0: 30, x1: 470, y1: 205 };      // 外框
+  const sc = { x0: 190, y0: 55, x1: 430, y1: 180 };      // 螢幕
+  const pane = { x0: sc.x0, y0: sc.y0, x1: sc.x0 + Math.round((sc.x1 - sc.x0) * 0.8), y1: sc.y1 };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const ripple = (rand() - 0.5) * 70 + 25 * Math.sin(x * 0.35 + y * 0.9);
+      let c = [150 + ripple, 170 + ripple, 190 + ripple];                     // 反光的海面
+      if (x < 140 - y * 0.3 && y > 60) c = [45 + ripple * 0.2, 48, 60];      // 船身（暗，斜邊）
+      if (((x - 500) / 70) ** 2 + ((y - 120) / 95) ** 2 < 1) c = [200 + ripple * 0.3, 150, 120]; // 手
+      if (x >= bz.x0 && x < bz.x1 && y >= bz.y0 && y < bz.y1) {
+        c = dark ? [18, 18, 22] : [118, 120, 124];
+        if (y < bz.y0 + 6) c = [130, 132, 136];                                // 上緣被曬亮
+      }
+      if (x >= sc.x0 && x < sc.x1 && y >= sc.y0 && y < sc.y1) {
+        const fy = (y - sc.y0) / (sc.y1 - sc.y0);
+        const g = (rand() - 0.5) * 60;
+        if (dark) {
+          c = [10, 22, 72];
+          if (fy < 0.06) c = [90, 200, 220];
+          else if (fy > 0.55 && fy < 0.66) c = [70 + g, 200 + g, 40];
+          else if (fy >= 0.66) c = [30 + g / 2, 45 + g / 2, 120 + g];
+        } else {
+          c = [236, 237, 233];
+          if (fy > 0.6 && fy < 0.72) c = [80 + g, 190 + g, 60];
+          else if (fy >= 0.72) c = [40 + g / 2, 60 + g / 2, 190 + g];
+        }
+        if (x >= pane.x1) c = (Math.floor(y / 10) % 3 === 0) ? [40, 90, 230] : [36, 36, 44];
+      }
+      put(x, y, c.map((v) => Math.max(0, Math.min(255, v))));
+    }
+  }
+  const norm = (r) => ({ x0: r.x0 / width, y0: r.y0 / height, x1: r.x1 / width, y1: r.y1 / height });
+  return { img: { width, height, data }, screen: norm(sc), pane: norm(pane) };
+}
+
+test("手機橫拿：深藍調色盤比外面的海面還暗，仍然找得到螢幕", async () => {
+  const { app } = await loadPage();
+  for (const dark of [true, false]) {
+    const { img, screen, pane } = landscapeScene({ dark });
+    const got = app.helpers.detectScreenRect(img);
+    assert.ok(got, `dark=${dark} 應該找得到螢幕`);
+    const best = Math.max(app.helpers.iou(got, screen), app.helpers.iou(got, pane));
+    assert.ok(best > 0.75, `dark=${dark} 找到的不是螢幕：${JSON.stringify(plain(got))}`);
+  }
+});
+
+test("側掃旁邊分割出一塊海圖時，水柱不在正中間也認得出來；深藍的 2D 不會被當成側掃", async () => {
+  const { app } = await loadPage();
+  const ss = sideScanImage(230, 200);
+  const W = 300, data = new Uint8ClampedArray(W * 200 * 4);
+  for (let y = 0; y < 200; y++) {
+    for (let x = 0; x < W; x++) {
+      const di = (y * W + x) * 4;
+      if (x < 230) { const si = (y * 230 + x) * 4; data[di] = ss.data[si]; data[di + 1] = ss.data[si + 1]; data[di + 2] = ss.data[si + 2]; }
+      else { const v = ((x >> 3) + (y >> 3)) % 4 ? 235 : 20; data[di] = v; data[di + 1] = v; data[di + 2] = v; }
+      data[di + 3] = 255;
+    }
+  }
+  assert.equal(app.helpers.looksLikeSideScan({ width: W, height: 200, data }), true);
+  const { img, pane } = landscapeScene({ dark: true });
+  const px = Math.round(pane.x0 * img.width), py = Math.round(pane.y0 * img.height);
+  const pw = Math.round((pane.x1 - pane.x0) * img.width), ph = Math.round((pane.y1 - pane.y0) * img.height);
+  const crop = new Uint8ClampedArray(pw * ph * 4);
+  for (let y = 0; y < ph; y++) crop.set(img.data.subarray(((py + y) * img.width + px) * 4, ((py + y) * img.width + px + pw) * 4), y * pw * 4);
+  assert.equal(app.helpers.looksLikeSideScan({ width: pw, height: ph, data: crop }), false, "深藍調色盤的 2D 不可以被當成側掃");
 });
 
 test("整片同一個亮度（沒有螢幕）時回 null，不猜", async () => {

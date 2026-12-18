@@ -817,7 +817,7 @@ if (has("sonar/index.html")) {
   assertMatch("sonar/index.html", html, /env\(safe-area-inset-top/, "sonar HUD must respect the safe area");
   assertMatch("sonar/index.html", html, /<summary aria-label="[^"]+"/, "sonar HUD toggle must keep an accessible name");
   // 自動偵測的方法與它的盲點要說出來：找最大的亮區、靠暖色分深淺、全黑底分不出來。
-  assertMatch("sonar/index.html", html, /找畫面裡最大的一塊亮區/, "sonar must disclose how the screen is located");
+  assertMatch("sonar/index.html", html, /四邊都有又長又直的邊/, "sonar must disclose how the screen is located");
   assertMatch("sonar/index.html", html, /灰階調色盤分不太出來/, "sonar must disclose the orientation blind spot");
   assertMatch("sonar/index.html", html, /優先看畫面往哪個方向捲/, "sonar must disclose that orientation comes from scrolling first");
   assertMatch("sonar/index.html", html, /側掃（SideScan）畫面中間有一條黑色水柱/, "sonar must disclose SideScan detection");

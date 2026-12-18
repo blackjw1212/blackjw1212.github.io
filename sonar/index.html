@@ -111,6 +111,15 @@
   main details > summary{min-height:44px;padding:12px 14px;cursor:pointer;font-size:14px}
   main details > div{padding:0 14px 12px}
   ol.note,ul.note{padding-left:20px}
+
+  /* 手機橫拿：底部那條漸層原本整排橫跨、蓋掉取景器下半部（橫拿的實機截圖上魚探有一半
+     被它蓋住）。橫拿時縮成左下角一塊。media query 一律收在 <style> 最後。 */
+  @media (orientation:landscape) and (max-height:540px){
+    .dock{right:auto;width:min(40%,380px);gap:6px;border-top-right-radius:12px;
+      padding:10px 12px calc(env(safe-area-inset-bottom,0px) + 10px) calc(env(safe-area-inset-left,0px) + 12px);
+      background:rgba(0,0,0,.55)}
+    .readout{font-size:17px}
+  }
 </style>
 </head>
 <body>
@@ -204,8 +213,8 @@
     <div>
       <ul class="note">
         <li><strong>這不是魚種辨識，也判斷不了魚的大小。</strong>頁面只知道「水層裡某個深度出現了跟水的顏色差很多的東西」。魚、餌魚群、水草、氣泡、溫躍層都會觸發，它分不出來。</li>
-        <li>找螢幕的方法是找畫面裡最大的一塊亮區，而且四周要有比它暗的外框、不能一路連到畫面邊緣。所以請讓魚探連外框整個入鏡；螢幕塞滿整個畫面、或背景有一大片跟螢幕一樣亮又被框住的東西時可能找錯，那時請用手動框選。全黑底的調色盤跟外框一樣黑，自動找不到。</li>
-        <li>哪邊是海底，優先看畫面往哪個方向捲：魚探的 2D 畫面固定從右邊進新資料、往左捲，捲動方向決定了深淺方向，跟調色盤無關。畫面還沒捲動（剛開始、或用靜態截圖測試）時，才改用紋理與顏色猜：海底回波是顆粒狀、通常偏暖色，水層是平滑的。灰階調色盤分不太出來，判錯時請按「換一個」。</li>
+        <li>找螢幕的方法是找一個四邊都有又長又直的邊、而且外側比內側暗的矩形（魚探的黑色外框），不看螢幕本身亮不亮，所以深藍、白底調色盤都找得到。框出來的通常是聲納那一格本身，右邊的調色盤選單會被排除在外。請讓魚探連外框整個入鏡；螢幕塞滿整個畫面時找不到外框。全黑底的調色盤跟外框幾乎一樣黑、邊不明顯，可能找不到或框歪，那時請用手動框選。</li>
+        <li>哪邊是海底，優先看畫面往哪個方向捲：魚探的 2D 畫面固定從右邊進新資料、往左捲，捲動方向決定了深淺方向，跟調色盤無關。魚探捲得很慢，要看一兩秒才判斷得出來；畫面還沒捲動（剛開始、或用靜態截圖測試）時，才改用紋理與顏色猜：海底回波是顆粒狀、通常偏暖色，水層是平滑的。灰階調色盤分不太出來，判錯時請按「換一個」。</li>
         <li>最新資料的位置也是從捲動找的：會捲的是聲納影像，刻度數字、A-scope、選單不會捲，所以它們會自動被排除。還沒看到捲動時先用離邊緣 12% 的位置。</li>
         <li>只支援 2D 聲納。側掃（SideScan）畫面中間有一條黑色水柱，頁面認得出來，會停下來提示你切回 2D；DownScan 的結構跟魚同色，認不出來，套這頁的判讀會一直誤報。分割畫面請用手動框選只框 2D 那一格。</li>
         <li>深度是照你填的刻度、用畫面比例換算的，前提是魚探量程固定。量程一變，數字就錯。</li>
@@ -304,143 +313,162 @@
 
   function lumaAt(d, i) { return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; }
 
-  // Otsu：把亮度分成兩群的最佳門檻。回傳 { t, separation }，separation 是
-  // 類間變異佔總變異的比例，太低代表畫面沒有明顯的亮暗兩群（找不到螢幕）。
-  function otsu(values) {
-    var hist = new Array(256).fill(0);
-    // 分數可能超過 255（亮度＋彩度），先壓回 0〜255 再分群。
-    var scale = Math.max(255, Math.max.apply(null, values)) / 255;
-    values.forEach(function (v) { hist[Math.max(0, Math.min(255, Math.round(v / scale)))]++; });
-    var total = values.length;
-    var sum = 0, sumSq = 0;
-    for (var i = 0; i < 256; i++) { sum += i * hist[i]; sumSq += i * i * hist[i]; }
-    var mean = sum / total;
-    var totalVar = sumSq / total - mean * mean;
-    var wB = 0, sumB = 0, best = 0, bestT = 127;
-    for (var t = 0; t < 256; t++) {
-      wB += hist[t];
-      if (!wB) continue;
-      var wF = total - wB;
-      if (!wF) break;
-      sumB += t * hist[t];
-      var mB = sumB / wB;
-      var mF = (sum - sumB) / wF;
-      var between = wB * wF * (mB - mF) * (mB - mF) / (total * total);
-      if (between > best) { best = between; bestT = t; }
-    }
-    return { t: bestT * scale, separation: totalVar > 0 ? best / totalVar : 0 };
-  }
-
-  // 找魚探螢幕。畫面切成粗格子，每格的分數是亮度加彩度（藍底調色盤的水層只比黑框亮
-  // 一點，但它有顏色）。分成亮暗兩群之後，候選區要同時滿足：
-  //  1. 四周是比它暗的一圈——魚探螢幕外面一定有黑色外框。第一版只取「最大的亮區」，
-  //     實機截圖上被畫面上半部的天空騙走（天空比螢幕大，而且一路連到畫面邊緣）。
-  //  2. 最多碰到畫面的一個邊。整片連到兩個以上邊緣的亮區是背景，不是螢幕。
-  // 先把亮格子侵蝕一圈再找連通區，外框上的白色字（LOWRANCE 字樣）那種細長的亮帶
-  // 就不會把螢幕跟別的東西黏在一起；側掃畫面中間的黑色水柱會把螢幕切成兩半，
-  // 所以相鄰、高度相近的候選要併回同一塊。
+  // 找魚探螢幕：找四邊都有長直邊撐著、外側比內側暗的矩形。分數最看重最弱的那一邊，
+  // 所以會落在聲納畫面本身（右側的調色盤選單、上下的狀態列有自己的分隔線，常被排除在外，
+  // 那正好——選單不是聲納）。
   function detectScreenRect(img) {
+    // 找螢幕的「框」而不是找亮區。前兩版都靠亮度：晴天下黑框被曬成灰的、深藍調色盤又比
+    // 旁邊反光的海面還暗，亮度分不出誰是螢幕（橫拿的兩張實機截圖：一張框歪掉、一張找不到）。
+    // 螢幕不論什麼調色盤，四邊都是一條又長又直的色彩斷層，所以改找四邊都有邊緣撐著的矩形。
     var w = img.width, h = img.height;
-    var gw = 48;
-    var gh = Math.max(8, Math.round(gw * h / w));
-    var cw = w / gw, ch = h / gh;
-    var cells = new Array(gw * gh);
+    var S = Math.max(1, Math.round(Math.min(w, h) / 100));
+    var gw = Math.floor(w / S), gh = Math.floor(h / S);
+    if (gw < 20 || gh < 20) return null;
+    var R = new Float32Array(gw * gh), G = new Float32Array(gw * gh), B = new Float32Array(gw * gh);
+    var V = new Float32Array(gw * gh);
+    var step = S > 2 ? 2 : 1;
     for (var gy = 0; gy < gh; gy++) {
       for (var gx = 0; gx < gw; gx++) {
-        var x0 = Math.floor(gx * cw), x1 = Math.max(x0 + 1, Math.floor((gx + 1) * cw));
-        var y0 = Math.floor(gy * ch), y1 = Math.max(y0 + 1, Math.floor((gy + 1) * ch));
-        var sum = 0, n = 0;
-        for (var y = y0; y < y1; y += 2) {
-          for (var x = x0; x < x1; x += 2) {
+        var sr = 0, sg = 0, sb = 0, n = 0;
+        for (var y = gy * S; y < (gy + 1) * S; y += step) {
+          for (var x = gx * S; x < (gx + 1) * S; x += step) {
             var pi = (y * w + x) * 4;
-            var r = img.data[pi], g = img.data[pi + 1], b = img.data[pi + 2];
-            sum += lumaAt(img.data, pi) + Math.max(r, g, b) - Math.min(r, g, b);
-            n++;
+            sr += img.data[pi]; sg += img.data[pi + 1]; sb += img.data[pi + 2]; n++;
           }
         }
-        cells[gy * gw + gx] = n ? sum / n : 0;
+        var ci = gy * gw + gx;
+        R[ci] = sr / n; G[ci] = sg / n; B[ci] = sb / n;
+        V[ci] = Math.max(R[ci], G[ci], B[ci]);
       }
     }
-    var th = otsu(cells);
-    if (th.separation < 0.35) return null;
-    var on = function (cx, cy) { return cx >= 0 && cy >= 0 && cx < gw && cy < gh && cells[cy * gw + cx] > th.t; };
-    var eroded = new Uint8Array(gw * gh);
-    for (var ey = 0; ey < gh; ey++) {
-      for (var ex = 0; ex < gw; ex++) {
-        if (on(ex, ey) && on(ex - 1, ey) && on(ex + 1, ey) && on(ex, ey - 1) && on(ex, ey + 1)) eroded[ey * gw + ex] = 1;
+    // 三個色版各自取中央差分、取最大：深藍螢幕對黑框只差在藍色版，灰階看不出來。
+    var gxv = new Float32Array(gw * gh), gyv = new Float32Array(gw * gh);
+    var diff = function (a, b) { return Math.max(Math.abs(R[a] - R[b]), Math.abs(G[a] - G[b]), Math.abs(B[a] - B[b])); };
+    for (var yy = 0; yy < gh; yy++) {
+      for (var xx = 0; xx < gw; xx++) {
+        var c = yy * gw + xx;
+        if (xx > 0 && xx < gw - 1) gxv[c] = diff(c + 1, c - 1);
+        if (yy > 0 && yy < gh - 1) gyv[c] = diff(c + gw, c - gw);
       }
     }
-    var boxes = [];
-    var seen = new Uint8Array(gw * gh);
-    for (var start = 0; start < eroded.length; start++) {
-      if (!eroded[start] || seen[start]) continue;
-      var stack = [start];
-      seen[start] = 1;
-      var area = 0, minX = gw, maxX = -1, minY = gh, maxY = -1;
-      while (stack.length) {
-        var c = stack.pop();
-        var cx = c % gw, cy = (c - cx) / gw;
-        area++;
-        if (cx < minX) minX = cx;
-        if (cx > maxX) maxX = cx;
-        if (cy < minY) minY = cy;
-        if (cy > maxY) maxY = cy;
-        var nb = [cx > 0 ? c - 1 : -1, cx < gw - 1 ? c + 1 : -1, cy > 0 ? c - gw : -1, cy < gh - 1 ? c + gw : -1];
-        for (var k = 0; k < 4; k++) {
-          var q = nb[k];
-          if (q >= 0 && eroded[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+    var mags = new Array(gw * gh);
+    for (var mi = 0; mi < mags.length; mi++) mags[mi] = Math.max(gxv[mi], gyv[mi]);
+    mags.sort(function (a, b) { return a - b; });
+    var t = Math.max(18, Math.min(36, mags[Math.floor(mags.length * 0.8)]));
+    // 邊緣容許上下（左右）差一格：螢幕不會剛好水平，手也會抖。
+    var ey = new Uint8Array(gw * gh), ex = new Uint8Array(gw * gh);
+    for (var y2 = 0; y2 < gh; y2++) {
+      for (var x2 = 0; x2 < gw; x2++) {
+        var c2 = y2 * gw + x2;
+        if (gyv[c2] > t || (y2 > 0 && gyv[c2 - gw] > t) || (y2 < gh - 1 && gyv[c2 + gw] > t)) ey[c2] = 1;
+        if (gxv[c2] > t || (x2 > 0 && gxv[c2 - 1] > t) || (x2 < gw - 1 && gxv[c2 + 1] > t)) ex[c2] = 1;
+      }
+    }
+    var rowPre = new Int32Array(gh * (gw + 1)), colPre = new Int32Array(gw * (gh + 1));
+    for (var y3 = 0; y3 < gh; y3++) for (var x3 = 0; x3 < gw; x3++) rowPre[y3 * (gw + 1) + x3 + 1] = rowPre[y3 * (gw + 1) + x3] + ey[y3 * gw + x3];
+    for (var x4 = 0; x4 < gw; x4++) for (var y4 = 0; y4 < gh; y4++) colPre[x4 * (gh + 1) + y4 + 1] = colPre[x4 * (gh + 1) + y4] + ex[y4 * gw + x4];
+    var rowSupport = function (y, x0, x1) { return (rowPre[y * (gw + 1) + x1 + 1] - rowPre[y * (gw + 1) + x0]) / (x1 - x0 + 1); };
+    var colSupport = function (x, y0, y1) { return (colPre[x * (gh + 1) + y1 + 1] - colPre[x * (gh + 1) + y0]) / (y1 - y0 + 1); };
+    // 候選的橫線／直線用「最長連續邊緣」排名，不用總數：海面波紋的邊緣很多但都很短。
+    var longestRun = function (len, at) {
+      var best = 0, cur = 0;
+      for (var i = 0; i < len; i++) { cur = at(i) ? cur + 1 : 0; if (cur > best) best = cur; }
+      return best;
+    };
+    var rowRun = [], colRun = [];
+    for (var y5 = 0; y5 < gh; y5++) rowRun.push(longestRun(gw, function (i) { return ey[y5 * gw + i]; }));
+    for (var x5 = 0; x5 < gw; x5++) colRun.push(longestRun(gh, function (i) { return ex[i * gw + x5]; }));
+    var peaks = function (arr, k) {
+      var idx = [];
+      for (var i = 1; i < arr.length - 1; i++) if (arr[i] > 0 && arr[i] >= arr[i - 1] && arr[i] >= arr[i + 1]) idx.push(i);
+      idx.sort(function (a, b) { return arr[b] - arr[a]; });
+      var out = [];
+      for (var j = 0; j < idx.length && out.length < k; j++) {
+        if (out.every(function (o) { return Math.abs(o - idx[j]) > 1; })) out.push(idx[j]);
+      }
+      return out.sort(function (a, b) { return a - b; });
+    };
+    var rows = peaks(rowRun, 20), cols = peaks(colRun, 20);
+    // 框是暗的：每一邊逐格看外側兩格，「比內側暗」或「本身就很暗（不到整張畫面中位數的一半）」
+    // 的位置過半，那一邊才算數，四邊要有兩邊。逐格而不是整條平均：黑框上的 LOWRANCE 白字只佔
+    // 一段，整條平均會被它拉亮。只要兩邊是因為實機的側掃截圖（拍的是影片，外框是灰的、螢幕邊緣
+    // 又是黑的）左右兩邊都不成立。代價是「螢幕的兩條邊＋外框外緣的兩條邊」拼成的框也會過關，
+    // 所以另外擋：外側亮、內側一整條平平暗色的邊是外框外緣，兩條以上就不收。
+    var vSorted = Array.prototype.slice.call(V).sort(function (a, b) { return a - b; });
+    var darkV = 0.5 * vSorted[vSorted.length >> 1];
+    var vAt = function (x, y) { return x >= 0 && y >= 0 && x < gw && y < gh ? V[y * gw + x] : null; };
+    var sideCheck = function (fixed, from, to, horizontal, outward) {
+      var ok = 0, rev = 0, n = 0, ins = [];
+      for (var k = from; k <= to; k++) {
+        var o = 0, i = 0, cnt = 0;
+        for (var d = 2; d <= 3; d++) {
+          var ov = horizontal ? vAt(k, fixed + outward * d) : vAt(fixed + outward * d, k);
+          var iv = horizontal ? vAt(k, fixed - outward * d) : vAt(fixed - outward * d, k);
+          if (ov === null || iv === null) continue;
+          o += ov; i += iv; cnt++;
         }
+        if (!cnt) continue;
+        n++;
+        o /= cnt; i /= cnt;
+        ins.push(i);
+        if (o < i - 8 || o < darkV) ok++;
+        else if (o > i + 8) rev++;
       }
-      if (area < 4) continue;
-      // 侵蝕掉的那一圈補回來
-      boxes.push({ minX: Math.max(0, minX - 1), maxX: Math.min(gw - 1, maxX + 1), minY: Math.max(0, minY - 1), maxY: Math.min(gh - 1, maxY + 1) });
-    }
-    // 併相鄰的候選：左右相鄰且高度大致重疊，或上下相鄰且寬度大致重疊。
-    var overlap = function (a0, a1, b0, b1) { return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0) + 1); };
-    var merged = true;
-    while (merged) {
-      merged = false;
-      for (var i = 0; i < boxes.length && !merged; i++) {
-        for (var j = i + 1; j < boxes.length && !merged; j++) {
-          var A = boxes[i], B = boxes[j];
-          var gapX = Math.max(B.minX - A.maxX, A.minX - B.maxX) - 1;
-          var gapY = Math.max(B.minY - A.maxY, A.minY - B.maxY) - 1;
-          var hA = A.maxY - A.minY + 1, hB = B.maxY - B.minY + 1, wA = A.maxX - A.minX + 1, wB = B.maxX - B.minX + 1;
-          var side = gapX <= 5 && gapY < 0 && overlap(A.minY, A.maxY, B.minY, B.maxY) >= 0.7 * Math.min(hA, hB) && Math.min(hA, hB) >= 0.7 * Math.max(hA, hB);
-          var stacked = gapY <= 3 && gapX < 0 && overlap(A.minX, A.maxX, B.minX, B.maxX) >= 0.7 * Math.min(wA, wB) && Math.min(wA, wB) >= 0.7 * Math.max(wA, wB);
-          if (side || stacked) {
-            boxes[i] = { minX: Math.min(A.minX, B.minX), maxX: Math.max(A.maxX, B.maxX), minY: Math.min(A.minY, B.minY), maxY: Math.max(A.maxY, B.maxY) };
-            boxes.splice(j, 1);
-            merged = true;
-          }
-        }
+      if (!n) return { dark: false, outline: false };
+      // outline：外側亮、內側是一整條平平的暗色——這條線是外框的外緣，不是螢幕的邊。
+      // 「平平的」用中位數附近的比例判斷，角落多吃到一兩格背景不會被算成有紋理。
+      var med = ins.slice().sort(function (p, q) { return p - q; })[n >> 1];
+      var flat = ins.filter(function (q) { return Math.abs(q - med) <= 15; }).length / n;
+      return { dark: ok / n >= 0.5, outline: rev / n >= 0.5 && flat >= 0.8 };
+    };
+    var frameCheck = function (x0, y0, x1, y1) {
+      var sides = [sideCheck(y0, x0, x1, true, -1), sideCheck(y1, x0, x1, true, 1), sideCheck(x0, y0, y1, false, -1), sideCheck(x1, y0, y1, false, 1)];
+      return {
+        dark: sides.filter(function (q) { return q.dark; }).length,
+        outline: sides.filter(function (q) { return q.outline; }).length,
+      };
+    };
+    // 螢幕裡面一定有東西：海底的顆粒、刻度數字。一整塊平平的亮色（手、天空、船身）不是螢幕。
+    var anyPre = new Int32Array((gw + 1) * (gh + 1));
+    for (var y7 = 0; y7 < gh; y7++) {
+      for (var x7 = 0; x7 < gw; x7++) {
+        var e7 = (gxv[y7 * gw + x7] > t || gyv[y7 * gw + x7] > t) ? 1 : 0;
+        anyPre[(y7 + 1) * (gw + 1) + x7 + 1] = e7 + anyPre[y7 * (gw + 1) + x7 + 1] + anyPre[(y7 + 1) * (gw + 1) + x7] - anyPre[y7 * (gw + 1) + x7];
       }
     }
+    var insideDetail = function (x0, y0, x1, y1) {
+      if (x1 <= x0 || y1 <= y0) return 0;
+      return (anyPre[y1 * (gw + 1) + x1] - anyPre[y0 * (gw + 1) + x1] - anyPre[y1 * (gw + 1) + x0] + anyPre[y0 * (gw + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    };
     var best = null;
-    boxes.forEach(function (bx) {
-      var bw = bx.maxX - bx.minX + 1, bh = bx.maxY - bx.minY + 1;
-      if (bw * bh < gw * gh * 0.05) return;
-      var edges = (bx.minX <= 0 ? 1 : 0) + (bx.maxX >= gw - 1 ? 1 : 0) + (bx.minY <= 0 ? 1 : 0) + (bx.maxY >= gh - 1 ? 1 : 0);
-      if (edges >= 2) return;
-      var inSum = 0, inN = 0, ringSum = 0, ringN = 0;
-      for (var yy = Math.max(0, bx.minY - 2); yy <= Math.min(gh - 1, bx.maxY + 2); yy++) {
-        for (var xx = Math.max(0, bx.minX - 2); xx <= Math.min(gw - 1, bx.maxX + 2); xx++) {
-          var v = cells[yy * gw + xx];
-          if (xx >= bx.minX && xx <= bx.maxX && yy >= bx.minY && yy <= bx.maxY) { inSum += v; inN++; }
-          else { ringSum += v; ringN++; }
+    for (var i0 = 0; i0 < rows.length; i0++) {
+      for (var i1 = i0 + 1; i1 < rows.length; i1++) {
+        var y0 = rows[i0], y1 = rows[i1];
+        if (y1 - y0 < 0.15 * gh) continue;
+        for (var j0 = 0; j0 < cols.length; j0++) {
+          for (var j1 = j0 + 1; j1 < cols.length; j1++) {
+            var x0 = cols[j0], x1 = cols[j1];
+            if (x1 - x0 < 0.15 * gw) continue;
+            var aspect = (x1 - x0) / (y1 - y0);
+            if (aspect < 0.4 || aspect > 2.6) continue;
+            var sides = [rowSupport(y0, x0, x1), rowSupport(y1, x0, x1), colSupport(x0, y0, y1), colSupport(x1, y0, y1)];
+            var weakest = Math.min.apply(null, sides);
+            if (weakest < 0.3) continue;
+            var fr = frameCheck(x0, y0, x1, y1);
+            if (fr.dark < 2 || fr.outline >= 2) continue;
+            if (insideDetail(x0 + 2, y0 + 2, x1 - 2, y1 - 2) < 0.04) continue;
+            // 最弱的那一邊權重最重：內部的線（海底帶、選單分隔）常常三邊很強、第四邊是借來的。
+            var support = (sides[0] + sides[1] + sides[2] + sides[3]) / 4 * weakest;
+            var area = ((x1 - x0) * (y1 - y0)) / (gw * gh);
+            // 被暗框圍住的邊越多越像螢幕；只當加權、不當門檻（側掃截圖只有兩邊）。
+            var score = support * support * Math.sqrt(area) * (0.5 + fr.dark / 8);
+            if (!best || score > best.score) best = { score: score, x0: x0, y0: y0, x1: x1, y1: y1 };
+          }
         }
       }
-      if (!ringN) return;
-      var contrast = inSum / inN - ringSum / ringN;
-      if (contrast < 0.25 * th.t) return;
-      var score = bw * bh * contrast;
-      if (!best || score > best.score) best = { score: score, box: bx };
-    });
+    }
     if (!best) return null;
-    return normalizeRoi({
-      x0: best.box.minX / gw, y0: best.box.minY / gh,
-      x1: (best.box.maxX + 1) / gw, y1: (best.box.maxY + 1) / gh,
-    });
+    return normalizeRoi({ x0: best.x0 / gw, y0: best.y0 / gh, x1: best.x1 / gw, y1: best.y1 / gh });
   }
 
   // 側掃畫面：中間一條暗的水柱，左右兩半鏡像。這頁只會判讀 2D，認出側掃就停下來，
@@ -459,10 +487,20 @@
       var band = function (a, b) {
         return horizontalSplit ? meanLuma(L * a, h * 0.15, L * b, h * 0.85) : meanLuma(w * 0.15, L * a, w * 0.85, L * b);
       };
-      var center = band(0.47, 0.53);
-      var left = band(0.22, 0.4), right = band(0.6, 0.78);
-      var flank = (left + right) / 2;
-      return flank > 40 && center < 0.55 * flank && Math.min(left, right) > 0.6 * Math.max(left, right);
+      // 水柱不一定在正中間：側掃旁邊常分割出一塊海圖，框到整個螢幕時水柱會偏一邊
+      // （實機截圖：水柱在框的 37%–45%）。上下分的那個方向只放寬一點：2D 的深藍調色盤是
+      // 「亮的水面雜訊、暗的水層、亮的海底」，太寬會被當成轉了 90 度的側掃。
+      var lo = horizontalSplit ? 0.3 : 0.4, hi = horizontalSplit ? 0.7 : 0.6;
+      for (var c = lo; c <= hi + 0.001; c += 0.02) {
+        var center = band(c - 0.03, c + 0.03);
+        // 兩側只看緊貼水柱的那一段：側掃的水柱很窄、兩邊馬上就是亮的回波。2D 深藍調色盤的
+        // 暗水層很寬，緊貼它的仍然是暗的（實機截圖上被頁面自己的白字疊圖墊亮過一次）。
+        var left = band(c - 0.14, c - 0.06), right = band(c + 0.06, c + 0.14);
+        var flank = (left + right) / 2;
+        // 門檻取自實機：側掃截圖水柱／兩側 0.29、兩側對稱 0.97；被當成側掃的 2D 是 0.38、0.76。
+        if (flank > 40 && center < 0.35 * flank && Math.min(left, right) > 0.7 * Math.max(left, right)) return true;
+      }
+      return false;
     };
     return check(true) || check(false);
   }
@@ -646,7 +684,7 @@
   function scrollVotes(cur, prev) {
     if (!cur || !prev || cur.length !== prev.length) return null;
     var L = cur.length;
-    var maxShift = Math.max(2, Math.round(L * 0.15));
+    var maxShift = Math.max(2, Math.round(L * 0.3));
     var e0 = new Array(L);
     for (var i = 0; i < L; i++) e0[i] = featureDist(cur[i], prev[i]);
     var best = { shift: 0, count: 0 };
@@ -1024,7 +1062,6 @@
     alertPhrase: alertPhrase,
     calibrationRatio: calibrationRatio,
     shallowPhrase: shallowPhrase,
-    otsu: otsu,
     detectScreenRect: detectScreenRect,
     axisTrend: axisTrend,
     depthDirScores: depthDirScores,
@@ -1090,7 +1127,7 @@
   var featureHistory = [];    // [{t, f}]：標準方向圖的逐欄特徵，用來找捲動區
   var newestFrac = null;      // 最新資料那一緣（0〜1），由捲動推得；推不出來時用固定留邊
   var sideScan = false;
-  var camHistory = [];        // [{t, h, v, key}]：相機座標下框內的逐線特徵，用來看捲動方向
+  var camHistory = [];        // [{t, rect, h, v}]：相機座標下框內的逐線特徵，用來看捲動方向
   var motionVotes = [];       // 最近幾次由捲動推得的方向
   var motionDir = null;
   var resetAt = 0;
@@ -1308,23 +1345,29 @@
 
   function updateMotionDir(rect, now) {
     var pix = regionPixels(rect);
-    var key = [rect.x0, rect.y0, rect.x1, rect.y1].map(function (v) { return v.toFixed(2); }).join(",");
-    var entry = { t: now, h: lineFeatures(pix, "h"), v: lineFeatures(pix, "v"), key: key };
+    var entry = { t: now, rect: rect, h: lineFeatures(pix, "h"), v: lineFeatures(pix, "v") };
     camHistory.push(entry);
-    while (camHistory.length > 1 && now - camHistory[0].t > 900) camHistory.shift();
+    // 跟 1.5 秒前比，不是半秒：魚探捲得很慢（一個畫面寬要捲二、三十秒），半秒只捲動
+    // 兩三個像素，跟手抖一樣大，手持時捲動方向會亂跳（合成的手持影片上左右下輪流出現）。
+    while (camHistory.length > 1 && now - camHistory[0].t > 2600) camHistory.shift();
     var prev = null;
     for (var i = camHistory.length - 1; i >= 0; i--) {
-      if (now - camHistory[i].t >= 400) { prev = camHistory[i]; break; }
+      if (now - camHistory[i].t >= 1500) { prev = camHistory[i]; break; }
     }
-    if (!prev || prev.key !== key) return;
-    var d = detectScrollDir(entry.h, prev.h, entry.v, prev.v);
+    // 跟半秒前比，要用「同一個框」切出來的特徵。自動偵測的框每秒重算、會抖一兩格；
+    // 第一版要求兩次的框逐位相等，結果手持時捲動判斷從來沒跑過，一直退回顏色判斷
+    // （橫拿的實機截圖就是這樣被判成「海底在右」）。框差不多就用舊框重切一次現在的畫面。
+    if (!prev || iou(prev.rect, rect) < 0.85) return;
+    var same = prev.rect === rect ? pix : regionPixels(prev.rect);
+    var cur = same === pix ? entry : { h: lineFeatures(same, "h"), v: lineFeatures(same, "v") };
+    var d = detectScrollDir(cur.h, prev.h, cur.v, prev.v);
     if (!d) return;
     motionVotes = motionVotes.concat([d]).slice(-7);
     var counts = {};
     motionVotes.forEach(function (x) { counts[x] = (counts[x] || 0) + 1; });
     var top = null;
     Object.keys(counts).forEach(function (x) { if (!top || counts[x] > counts[top]) top = x; });
-    if (top && counts[top] >= 3) motionDir = top;
+    if (top && counts[top] >= 4) motionDir = top;
   }
 
   function runDetection() {
@@ -1364,7 +1407,7 @@
     var t = currentTarget();
     if (!t) {
       lastResult = null;
-      setReadout("找不到魚探螢幕", roiMode === "manual" ? "請重新框選" : "讓螢幕佔畫面一半以上、避開反光；或在設定裡改成手動框選");
+      setReadout("找不到魚探螢幕", roiMode === "manual" ? "請重新框選" : "讓魚探連外框整個入鏡、避開反光；或在設定裡改成手動框選");
       return;
     }
     if (sideScan && !dirOverride) {
