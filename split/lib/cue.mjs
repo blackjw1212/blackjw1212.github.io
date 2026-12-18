@@ -320,18 +320,20 @@ export function buildTrackComments({ album = {}, track, trackTotal, sourceCommen
     if (v) map.set(key, [v]);
   };
   const rem = album.rem || {};
+  // 有些 CUE 把 REM 寫在每一首底下（實例：pt80 的整軌），那一首自己的值優先。
+  const trem = track.rem || {};
   set("ALBUM", album.title);
   set("ALBUMARTIST", album.performer);
   set("ARTIST", track.performer || album.performer);
   set("TITLE", track.title || `Track ${String(track.number).padStart(2, "0")}`);
   set("TRACKNUMBER", track.number);
   set("TRACKTOTAL", trackTotal);
-  set("DATE", rem.DATE);
-  set("GENRE", rem.GENRE);
+  set("DATE", trem.DATE || rem.DATE);
+  set("GENRE", trem.GENRE || rem.GENRE);
   set("DISCNUMBER", rem.DISCNUMBER);
   set("DISCTOTAL", rem.TOTALDISCS);
-  set("COMMENT", rem.COMMENT);
-  set("COMPOSER", (track.rem && track.rem.COMPOSER) || track.songwriter || rem.COMPOSER || album.songwriter);
+  set("COMMENT", trem.COMMENT || rem.COMMENT);
+  set("COMPOSER", trem.COMPOSER || track.songwriter || rem.COMPOSER || album.songwriter);
   set("ISRC", track.isrc);
   const out = [];
   for (const [k, vals] of map) for (const v of vals) out.push([k, v]);

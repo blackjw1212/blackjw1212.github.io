@@ -296,6 +296,30 @@ test("track tags: CUE overrides, album-only tags dropped, artist falls back to t
   assert.deepEqual(get(blockOnly, "ARTIST"), ["整張的演出者"]);
 });
 
+test("track-level REM lines (DATE/GENRE/COMMENT) override the album-level ones", () => {
+  const cue = parseCue(`REM DATE 2010
+PERFORMER "田馥甄"
+FILE "a.flac" WAVE
+  TRACK 01 AUDIO
+    TITLE "渺小"
+    REM GENRE Mandopop
+    REM DATE 2013
+    REM COMMENT 收藏
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "矛盾"
+    INDEX 01 04:44:21`);
+  const list = trackListFromCue(cue, 44100);
+  const get = (c, k) => c.filter(([key]) => key === k).map(([, v]) => v);
+  const c1 = buildTrackComments({ album: cue, track: list[0], trackTotal: 2, sourceComments: [["GENRE", "原檔類型"]] });
+  assert.deepEqual(get(c1, "DATE"), ["2013"]);
+  assert.deepEqual(get(c1, "GENRE"), ["Mandopop"]);
+  assert.deepEqual(get(c1, "COMMENT"), ["收藏"]);
+  const c2 = buildTrackComments({ album: cue, track: list[1], trackTotal: 2, sourceComments: [["GENRE", "原檔類型"]] });
+  assert.deepEqual(get(c2, "DATE"), ["2010"], "falls back to the album REM");
+  assert.deepEqual(get(c2, "GENRE"), ["原檔類型"], "falls back to the source file's tag");
+});
+
 test("file names are safe on Windows and never collide", () => {
   assert.equal(sanitizeFileName('魔鬼: 天使? <Live> "x"|y/z\\w*'), "魔鬼： 天使？ ＜Live＞ ＂x＂｜y／z＼w＊");
   assert.equal(sanitizeFileName("CON"), "_CON");
