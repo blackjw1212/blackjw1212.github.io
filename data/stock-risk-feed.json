@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-17T10:40:53.897Z",
-  "eodUpdatedAt": "2026-12-17T10:40:53.897Z",
+  "updatedAt": "2026-12-18T01:29:16.053Z",
+  "eodUpdatedAt": "2026-12-18T01:29:16.053Z",
   "eodTradingDate": "2026-12-17",
   "holdings": [
     "2330",
@@ -113,57 +113,57 @@
   "valuation": {
     "1519": {
       "code": "1519",
-      "pe": 34.68,
-      "dividendYield": 2.26,
-      "pbRatio": 17.44
+      "pe": 38.15,
+      "dividendYield": 2.05,
+      "pbRatio": 19.19
     },
     "2308": {
       "code": "2308",
-      "pe": 29.16,
-      "dividendYield": 1.19,
-      "pbRatio": 7.93
+      "pe": 31.08,
+      "dividendYield": 1.12,
+      "pbRatio": 8.45
     },
     "2317": {
       "code": "2317",
-      "pe": 12.83,
-      "dividendYield": 3.38,
-      "pbRatio": 1.51
+      "pe": 13.07,
+      "dividendYield": 3.32,
+      "pbRatio": 1.54
     },
     "2330": {
       "code": "2330",
-      "pe": 20.56,
-      "dividendYield": 1.09,
-      "pbRatio": 7.49
+      "pe": 21.27,
+      "dividendYield": 1.05,
+      "pbRatio": 7.75
     },
     "2356": {
       "code": "2356",
-      "pe": 13.07,
-      "dividendYield": 5.02,
-      "pbRatio": 1.77
+      "pe": 13.21,
+      "dividendYield": 4.96,
+      "pbRatio": 1.79
     },
     "2376": {
       "code": "2376",
-      "pe": 6.34,
-      "dividendYield": 5.42,
-      "pbRatio": 2.01
+      "pe": 6.84,
+      "dividendYield": 5.02,
+      "pbRatio": 2.17
     },
     "2382": {
       "code": "2382",
-      "pe": 10.77,
-      "dividendYield": 5.91,
-      "pbRatio": 3.14
+      "pe": 11.04,
+      "dividendYield": 5.77,
+      "pbRatio": 3.22
     },
     "3017": {
       "code": "3017",
-      "pe": 26.09,
-      "dividendYield": 0.88,
-      "pbRatio": 13.84
+      "pe": 28.52,
+      "dividendYield": 0.81,
+      "pbRatio": 15.13
     },
     "3231": {
       "code": "3231",
-      "pe": 9.61,
-      "dividendYield": 3.85,
-      "pbRatio": 1.84
+      "pe": 9.68,
+      "dividendYield": 3.82,
+      "pbRatio": 1.85
     },
     "3324": {
       "code": "3324",
@@ -173,33 +173,28 @@
     },
     "3661": {
       "code": "3661",
-      "pe": 49.76,
-      "dividendYield": 0.72,
-      "pbRatio": 6.09
+      "pe": 49.59,
+      "dividendYield": 0.73,
+      "pbRatio": 6.07
     },
     "6239": {
       "code": "6239",
-      "pe": 15.74,
-      "dividendYield": 2.44,
-      "pbRatio": 2.36
+      "pe": 16.51,
+      "dividendYield": 2.33,
+      "pbRatio": 2.48
     },
     "6669": {
       "code": "6669",
-      "pe": 13.28,
-      "dividendYield": 10.91,
-      "pbRatio": 4.68
+      "pe": 13.81,
+      "dividendYield": 10.49,
+      "pbRatio": 4.86
     }
   },
   "yield10y": {
-    "date": "2026-12-15",
-    "value": 4.84,
-    "updatedAt": "2026-12-15T22:00:00.000Z",
+    "date": "2026-12-16",
+    "value": 4.9,
+    "updatedAt": "2026-12-16T22:00:00.000Z",
     "source": "FRED DGS10 CSV"
   },
-  "errors": [
-    {
-      "source": "TPEX OpenAPI daily close quotes",
-      "message": "terminated"
-    }
-  ]
+  "errors": []
 }
