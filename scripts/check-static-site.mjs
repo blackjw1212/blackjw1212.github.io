@@ -183,6 +183,7 @@ for (const rel of [
   "sky/lib/moon.mjs",
   "sky/data/bsc5-mag6.json",
   "sky/data/star-names-zh.json",
+  "sonar/index.html",
   "bjkw_weather.html",
   "404.html",
   "data/stock-risk-feed.json",
@@ -261,8 +262,8 @@ if (has("index.html")) {
   // 這條擋的是「首頁又長出一個會打網路的區塊」。
   assertNoMatch("index.html", html, /stock-risk-feed\.json|bjkw-weather-proxy[^"]*\/health/, "root runtime fetches");
   assertNoMatch("index.html", html, /<script>(?:(?!<\/script>)[\s\S])*<\/script>\s*<\/body>/, "root body script");
-  if (primaryLinks.join("|") !== "stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/") {
-    fail(`index.html primary entries should be exactly stocks:/stocks/, weather:/weather/, esp32:/esp32/, forscan:/forscan/, flight:/flight/, dash:/dash/, coupon:/coupon/, subtitle:/subtitle/, convert:/convert/, bait:/bait/, float:/float/ and sky:/sky/, got ${primaryLinks.join(", ")}`);
+  if (primaryLinks.join("|") !== "stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/|sonar:/sonar/") {
+    fail(`index.html primary entries should be exactly stocks:/stocks/, weather:/weather/, esp32:/esp32/, forscan:/forscan/, flight:/flight/, dash:/dash/, coupon:/coupon/, subtitle:/subtitle/, convert:/convert/, bait:/bait/, float:/float/, sky:/sky/ and sonar:/sonar/, got ${primaryLinks.join(", ")}`);
   }
   // 整張卡片就是連結，沒有獨立的 CTA 按鈕了——右上那排路徑列與每張卡右下的
   //「開啟 /xxx/」講的都是同一件事，兩者一起移除，可點範圍改成整張卡。
@@ -794,13 +795,34 @@ if (has("sky/index.html")) {
     "sky must actually clear the geolocation watch");
 }
 
+// /sonar/：相機盯魚探螢幕。偵測的是「水層有強回波」，判斷不了魚種——那句揭露與
+// 「量程要固定」是這一頁的定義性前提，拿掉任一句畫面上的深度就會被誤讀。
+if (has("sonar/index.html")) {
+  const html = await read("sonar/index.html");
+  assertMatch("sonar/index.html", html, /<html lang="zh-Hant">/, "sonar document language");
+  assertMatch("sonar/index.html", html, /<title>魚探判讀｜BJKW<\/title>/, "sonar title");
+  assertMatch("sonar/index.html", html, /<link rel="canonical" href="\/sonar\/"/, "sonar canonical");
+  assertMatch("sonar/index.html", html, /<link rel="manifest" href="\/assets\/images\/site\.webmanifest">/, "sonar manifest");
+  assertMatch("sonar/index.html", html, /name="theme-color" content="#061018"/, "sonar theme color");
+  assertMatch("sonar/index.html", html, /navigator\.serviceWorker\.register\("\/sw\.js"\)/, "sonar service worker registration");
+  assertNoMatch("sonar/index.html", html.slice(html.indexOf("<body")), /https?:\/\//, "sonar external endpoints");
+  assertMatch("sonar/index.html", html, /相機影像只進到這個分頁的畫布，不會上傳、不會存檔/, "sonar local-only disclosure");
+  assertMatch("sonar/index.html", html, /這不是魚種辨識/, "sonar must disclose it cannot identify species");
+  assertMatch("sonar/index.html", html, /量程從自動改成自訂的固定值/, "sonar must disclose the depth mapping needs a fixed range");
+  assertMatch("sonar/index.html", html, /Fish ID/, "sonar must point out the fish finder's own Fish ID beep");
+  assertMatch("sonar/index.html", html, /<script>(?:(?!<\/script>)[\s\S])*<\/script>\s*<\/body>/, "sonar main script must sit right before </body>");
+  assertNoMatch("sonar/index.html", html, /\.stage canvas\{[^}]*touch-action:\s*none/, "sonar canvas must not swallow pan gestures");
+  // 例外路徑要把相機關掉：frame() 接住錯誤後呼叫 stop()，stop() 一定要關相機。
+  assertMatch("sonar/index.html", html, /function stop\(message\) \{[\s\S]*?stopCamera\(\);/, "sonar stop() must release the camera");
+}
+
 if (has("bjkw_weather.html")) {
   const html = await read("bjkw_weather.html");
   assertMatch("bjkw_weather.html", html, /url=\/weather\//, "meta redirect");
   assertMatch("bjkw_weather.html", html, /window\.location\.replace\(target\)/, "query-preserving redirect");
 }
 
-for (const rel of ["index.html", "stocks/index.html", "market/index.html", "weather/index.html", "esp32/index.html", "forscan/index.html", "forscan/service/index.html", "forscan/sync3/index.html", "forscan/tracker/index.html", "flight/index.html", "dash/index.html", "coupon/index.html", "subtitle/index.html", "convert/index.html", "bait/index.html", "float/index.html", "sky/index.html", "bjkw_weather.html", "404.html"]) {
+for (const rel of ["index.html", "stocks/index.html", "market/index.html", "weather/index.html", "esp32/index.html", "forscan/index.html", "forscan/service/index.html", "forscan/sync3/index.html", "forscan/tracker/index.html", "flight/index.html", "dash/index.html", "coupon/index.html", "subtitle/index.html", "convert/index.html", "bait/index.html", "float/index.html", "sky/index.html", "sonar/index.html", "bjkw_weather.html", "404.html"]) {
   if (!has(rel)) continue;
   const html = await read(rel);
   for (const match of html.matchAll(/\b(?:href|src|poster)=["'](\/[^"'#]+(?:#[^"']*)?)["']/g)) {

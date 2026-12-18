@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>魚探判讀｜BJKW</title>
+<meta name="description" content="手機相機對著魚探螢幕，偵測 2D 聲納畫面最新一欄的強回波與海底，用語音說出深度。影像與運算全在本機。" />
+<link rel="canonical" href="/sonar/" />
+<meta property="og:title" content="魚探判讀｜BJKW" />
+<meta property="og:description" content="相機盯魚探螢幕、語音報回波深度，影像不會離開這台裝置。" />
+<meta property="og:type" content="website" />
+<link rel="icon" href="/assets/images/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/images/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/assets/images/site.webmanifest">
+<meta name="theme-color" content="#061018">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="魚探">
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+</script>
+<style>
+  :root{
+    --bg:#061018; --panel:#0c1824; --line:#1b2b3b; --ink:#e6eef6; --muted:#98a9bb;
+    --accent:#5cc8ff; --ok:#5fd08a; --warn:#f0b95e; --err:#ff8f8f; --echo:#7dff9b;
+  }
+  *{box-sizing:border-box}
+  /* 帶 class 的 display 宣告會蓋掉 hidden 屬性，統一在這裡擋（同 /sky/ 踩過的坑）。 */
+  [hidden]{display:none !important}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font:15px/1.6 system-ui,-apple-system,"Noto Sans TC",sans-serif}
+  a{color:var(--accent)}
+  .skip{position:absolute;left:-9999px}
+  .skip:focus{left:8px;top:8px;z-index:50;background:var(--panel);padding:10px 14px;border-radius:8px}
+
+  /* 取景器。影片用 contain 而不是 cover：框選的座標要對回原始影格，
+     cover 會裁掉邊緣，使用者框到的位置跟實際分析的位置就對不上。 */
+  .stage{position:relative;width:100%;height:62vh;height:62dvh;min-height:300px;
+    background:#000;overflow:hidden}
+  .stage video,.stage canvas,.stage img{position:absolute;inset:0;width:100%;height:100%}
+  .stage video,.stage img{object-fit:contain;background:#000}
+  /* 框選要接點擊，但不可以吞掉平移——否則整頁捲不到下面的控制項。 */
+  .stage canvas{touch-action:manipulation}
+  .readout{position:absolute;left:0;right:0;bottom:0;z-index:2;margin:0;
+    padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 10px);
+    background:linear-gradient(transparent,rgba(0,0,0,.78));
+    font-size:18px;font-weight:600;text-shadow:0 1px 3px rgba(0,0,0,.9);
+    pointer-events:none}
+  .readout small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+
+  main{padding:16px;max-width:760px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:0 0 8px}
+  .lede{color:var(--muted);font-size:14px;margin:0 0 16px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}
+  .row{display:flex;flex-wrap:wrap;gap:8px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+    padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:var(--bg);
+    color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#04121c;font-weight:600}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.on{border-color:var(--warn);color:var(--warn)}
+  .file-btn input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .fld{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+  .fld input[type=number]{min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+    background:var(--bg);color:var(--ink);font:inherit;font-size:16px;width:100%}
+  .fld input[type=range]{width:100%;min-height:44px}
+  .check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:var(--ink);cursor:pointer}
+  .check input{width:20px;height:20px}
+  .state{font-size:13px;color:var(--muted);margin:8px 0 0}
+  .state.ok{color:var(--ok)}
+  .state.warn{color:var(--warn)}
+  .state.error{color:var(--err)}
+  .log{list-style:none;margin:8px 0 0;padding:0;font-size:14px;font-variant-numeric:tabular-nums}
+  .log li{padding:6px 0;border-top:1px solid var(--line)}
+  .log li:first-child{border-top:0}
+  .note{color:var(--muted);font-size:13px}
+  details{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin:0 0 12px}
+  details > summary{min-height:44px;padding:12px 14px;cursor:pointer;font-size:14px}
+  details > div{padding:0 14px 12px}
+  ol.note,ul.note{padding-left:20px}
+  @media (max-width:400px){
+    .grid{grid-template-columns:minmax(0,1fr)}
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#controls">跳到控制項</a>
+
+<div class="stage" id="stage">
+  <video id="video" playsinline muted></video>
+  <img id="testImage" alt="測試用的魚探截圖" hidden>
+  <canvas id="overlay"></canvas>
+  <p class="readout" id="readout">尚未開始<small>先框選聲納窗格，再開始監看</small></p>
+</div>
+
+<main>
+  <h1>魚探判讀</h1>
+  <p class="lede">手機相機對著魚探螢幕，盯 2D 聲納畫面最新進來的那一欄：水層裡出現強回波就用語音說出深度，海底變淺也會提醒。影像與運算全在這台裝置上。</p>
+
+  <div class="panel" id="controls">
+    <h2>監看</h2>
+    <div class="row">
+      <button class="btn primary" id="startBtn" type="button">開始監看（開相機）</button>
+      <button class="btn" id="stopBtn" type="button" disabled>停止</button>
+      <button class="btn" id="roiBtn" type="button">框選聲納窗格</button>
+      <label class="btn file-btn" for="testFile">用截圖或影片測試<input type="file" id="testFile" accept="image/*,video/*"></label>
+      <button class="btn" id="voiceTestBtn" type="button">試聽語音</button>
+    </div>
+    <p class="state" id="state">尚未開始。相機需要你按一下才能要權限。</p>
+  </div>
+
+  <div class="panel">
+    <h2>設定</h2>
+    <div class="grid">
+      <label class="fld" for="rangeTop">畫面上緣的深度（公尺）
+        <input type="number" id="rangeTop" inputmode="decimal" step="0.5" min="0" value="0">
+      </label>
+      <label class="fld" for="rangeBottom">畫面下緣的深度（公尺）
+        <input type="number" id="rangeBottom" inputmode="decimal" step="0.5" min="1" value="10">
+      </label>
+      <label class="fld" for="shallowAlarm">淺水提醒（公尺，0 ＝ 關）
+        <input type="number" id="shallowAlarm" inputmode="decimal" step="0.5" min="0" value="0">
+      </label>
+      <label class="fld" for="surfaceZone">略過水面雜訊 <output id="surfaceOut">8%</output>
+        <input type="range" id="surfaceZone" min="0" max="30" step="1" value="8">
+      </label>
+      <label class="fld" for="sensitivity">靈敏度 <output id="sensOut">5</output>
+        <input type="range" id="sensitivity" min="1" max="10" step="1" value="5">
+      </label>
+    </div>
+    <label class="check" for="voiceOn"><input type="checkbox" id="voiceOn" checked>語音報深度</label>
+    <label class="check" for="beepOn"><input type="checkbox" id="beepOn" checked>嗶一聲</label>
+    <p class="note">上下緣的深度要跟魚探畫面一致：請把魚探的量程從自動改成自訂的固定值（Eagle 在聲納選單把 Auto 切到 Custom 模式）。量程跟著水深自動變的話，這裡換算出來的深度就是錯的。</p>
+  </div>
+
+  <div class="panel">
+    <h2>最近的提醒</h2>
+    <ul class="log" id="log"><li class="note">還沒有</li></ul>
+  </div>
+
+  <details>
+    <summary>第一次怎麼設定</summary>
+    <div>
+      <ol class="note">
+        <li>把手機固定在魚探正前方，鏡頭對著螢幕，兩者之間不能晃。斜角太大或反光，判讀會失準。</li>
+        <li>魚探切到只有 2D 聲納的單一畫面（不要分割畫面），量程設成固定值，把那個上下緣的數字填進上面的設定。</li>
+        <li>按「框選聲納窗格」，在畫面上依序點聲納影像的左上角與右下角。只框影像本身，<strong>不要包到右側的深度刻度數字</strong>——刻度是固定不動的字，會被當成回波。</li>
+        <li>按「開始監看」。頁面只看框裡最右邊那一條，也就是聲納最新寫進來的資料。</li>
+        <li>還沒拿到魚探時，可以先用「用截圖或影片測試」：Eagle 同時按頁面鍵與電源鍵可以存截圖，拿那張圖來調靈敏度。</li>
+      </ol>
+    </div>
+  </details>
+
+  <details>
+    <summary>這頁判斷得準嗎</summary>
+    <div>
+      <ul class="note">
+        <li><strong>這不是魚種辨識，也判斷不了魚的大小。</strong>頁面只知道「水層裡某個深度出現了跟背景顏色差很多的東西」。魚、餌魚群、水草、氣泡、溫躍層、船身的雜訊都會觸發，它分不出來。</li>
+        <li>深度是照你填的上下緣、用畫面高度等比例換算的，前提是魚探量程固定、框選對準聲納影像。量程一變，數字就錯。</li>
+        <li>魚探本身就有 Fish ID：Eagle 可以設定在畫面出現魚 ID 符號時嗶一聲（操作手冊第 53 頁）。兩者可以一起開；這頁多出來的是用語音說出深度、可以接藍牙耳機，以及淺水提醒。</li>
+        <li>海底的判法是「最下面那一段連續的強回波」。泥底或水很淺時，海底跟魚可能黏在一起，貼底的魚會被當成海底的一部分，不會報。</li>
+        <li>長時間停在同一個深度的強回波（刻度字、水面雜訊、固定的溫躍層）會被當成背景壓掉，所以停在船正下方不動的魚群，報過之後就不會再一直報。</li>
+        <li>陽光直射螢幕、手機裝在防水袋裡、鏡頭起霧，都會讓顏色失真。畫面太亮或太暗時頁面會提示。</li>
+        <li>划船時請看前方。這頁的用意是讓你不用一直低頭看螢幕，不是叫你盯手機。</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>資料與隱私</summary>
+    <div>
+      <p class="note">相機影像只進到這個分頁的畫布，不會上傳、不會存檔。測試用的截圖或影片也只在這台裝置上讀取。設定（框選位置、量程、靈敏度）存在這台裝置的瀏覽器裡。這一頁不向任何地方發出請求。</p>
+    </div>
+  </details>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  // ── 純函式區：不碰 DOM、不碰網路，掛在 SonarApp.helpers 供測試呼叫。─────────────
+
+  // 靈敏度 1〜10 對應 RGB 歐氏距離門檻：越靈敏門檻越低。
+  function thresholdFor(sensitivity) {
+    var s = Number(sensitivity);
+    if (!isFinite(s)) s = 5;
+    if (s < 1) s = 1;
+    if (s > 10) s = 10;
+    return 150 - s * 11;
+  }
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  // 框選座標（0〜1）一律正規化成左上→右下，太小的框視為無效。
+  function normalizeRoi(roi) {
+    if (!roi || typeof roi !== "object") return null;
+    var vals = [roi.x0, roi.y0, roi.x1, roi.y1].map(Number);
+    if (vals.some(function (v) { return !isFinite(v); })) return null;
+    var x0 = clamp01(Math.min(vals[0], vals[2]));
+    var x1 = clamp01(Math.max(vals[0], vals[2]));
+    var y0 = clamp01(Math.min(vals[1], vals[3]));
+    var y1 = clamp01(Math.max(vals[1], vals[3]));
+    if (x1 - x0 < 0.05 || y1 - y0 < 0.05) return null;
+    return { x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+
+  // 量程不合理時回 null，不回 0——0 公尺會被讀成「就在水面」。
+  function rowToDepth(frac, top, bottom) {
+    var t = Number(top);
+    var b = Number(bottom);
+    if (!isFinite(t) || !isFinite(b) || b <= t || !isFinite(frac)) return null;
+    return t + clamp01(frac) * (b - t);
+  }
+
+  function formatDepth(m) {
+    if (m === null || !isFinite(m)) return "—";
+    return (Math.round(m * 10) / 10).toFixed(1).replace(/\.0$/, "");
+  }
+
+  function alertPhrase(depth) {
+    return formatDepth(depth) + " 米有回波";
+  }
+
+  function shallowPhrase(depth) {
+    return "水深剩 " + formatDepth(depth) + " 米";
+  }
+
+  // 背景色：取框內上半部（略過水面帶）的逐通道中位數。上半部多半是乾淨的水層，
+  // 用中位數而不是平均，少量回波拉不動它。調色盤換了也會跟著走。
+  function estimateBackground(img, surfaceFrac) {
+    var w = img.width;
+    var h = img.height;
+    var y0 = Math.min(h - 1, Math.floor(h * (surfaceFrac || 0)));
+    var y1 = Math.max(y0 + 1, Math.floor(h * 0.5));
+    var rs = [], gs = [], bs = [];
+    for (var y = y0; y < y1; y += 2) {
+      for (var x = 0; x < w; x += 2) {
+        var i = (y * w + x) * 4;
+        rs.push(img.data[i]); gs.push(img.data[i + 1]); bs.push(img.data[i + 2]);
+      }
+    }
+    function median(a) {
+      if (!a.length) return 0;
+      a.sort(function (p, q) { return p - q; });
+      return a[a.length >> 1];
+    }
+    return [median(rs), median(gs), median(bs)];
+  }
+
+  // 每一列在最右邊那條帶子裡「跟背景差很多」的像素比例（0〜1）。
+  function columnProfile(img, bg, threshold, stripFrac) {
+    var w = img.width;
+    var h = img.height;
+    var x0 = Math.max(0, Math.min(w - 1, Math.floor(w * (1 - (stripFrac || 0.06)))));
+    var n = w - x0;
+    var t2 = threshold * threshold;
+    var out = new Array(h);
+    for (var y = 0; y < h; y++) {
+      var hit = 0;
+      for (var x = x0; x < w; x++) {
+        var i = (y * w + x) * 4;
+        var dr = img.data[i] - bg[0];
+        var dg = img.data[i + 1] - bg[1];
+        var db = img.data[i + 2] - bg[2];
+        if (dr * dr + dg * dg + db * db > t2) hit++;
+      }
+      out[y] = hit / n;
+    }
+    return out;
+  }
+
+  function runsAbove(profile, level, from, to) {
+    var runs = [];
+    var start = -1;
+    for (var y = from; y < to; y++) {
+      var on = profile[y] >= level;
+      if (on && start < 0) start = y;
+      if (!on && start >= 0) { runs.push([start, y]); start = -1; }
+    }
+    if (start >= 0) runs.push([start, to]);
+    return runs;
+  }
+
+  // 海底＝最下面那一段夠長的連續強回波的上緣。找不到回 null，不猜。
+  function findBottom(profile) {
+    var h = profile.length;
+    var minRun = Math.max(3, Math.round(h * 0.06));
+    var runs = runsAbove(profile, 0.5, 0, h).filter(function (r) { return r[1] - r[0] >= minRun; });
+    if (!runs.length) return null;
+    return runs[runs.length - 1][0];
+  }
+
+  // 水層中的回波：水面帶以下、海底上方留一段間隙，且不是長期固定不動的列。
+  function findTargets(profile, opts) {
+    var h = profile.length;
+    var surfaceRow = Math.floor(h * (opts.surfaceFrac || 0));
+    var gap = Math.max(2, Math.round(h * 0.03));
+    var limit = opts.bottomRow === null || opts.bottomRow === undefined ? h - gap : opts.bottomRow - gap;
+    var minLen = Math.max(1, Math.round(h * 0.012));
+    var mask = opts.staticMask || null;
+    var masked = profile.map(function (v, y) { return mask && mask[y] ? 0 : v; });
+    if (limit <= surfaceRow) return [];
+    return runsAbove(masked, 0.34, surfaceRow, limit)
+      .filter(function (r) { return r[1] - r[0] >= minLen; })
+      .map(function (r) {
+        var peak = 0;
+        for (var y = r[0]; y < r[1]; y++) peak = Math.max(peak, masked[y]);
+        return { startFrac: r[0] / h, endFrac: r[1] / h, centerFrac: (r[0] + r[1]) / 2 / h, peak: peak };
+      });
+  }
+
+  // 固定不動的列（刻度字、水面雜訊、溫躍層）：長時間平均的強度高就視為背景。
+  // alpha 是每一幀的更新權重，約 8 fps 時 0.02 ≈ 6 秒的時間常數。
+  function updateStaticEma(ema, profile, alpha) {
+    var a = alpha === undefined ? 0.02 : alpha;
+    if (!ema || ema.length !== profile.length) return profile.map(function () { return 0; });
+    return ema.map(function (v, y) { return v + a * ((profile[y] >= 0.34 ? 1 : 0) - v); });
+  }
+
+  function staticMaskFrom(ema) {
+    return ema ? ema.map(function (v) { return v > 0.7; }) : null;
+  }
+
+  // 太亮（反光）或太暗（沒對準、螢幕關了）時，判讀不可信。
+  function exposureWarning(img) {
+    var n = 0, sum = 0, blown = 0;
+    for (var i = 0; i < img.data.length; i += 16) {
+      var r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
+      sum += (r + g + b) / 3;
+      if (r > 235 && g > 235 && b > 235) blown++;
+      n++;
+    }
+    if (!n) return null;
+    if (blown / n > 0.35) return "glare";
+    if (sum / n < 18) return "dark";
+    return null;
+  }
+
+  function analyzeFrame(img, opts) {
+    var o = opts || {};
+    var surfaceFrac = o.surfaceFrac || 0;
+    var bg = estimateBackground(img, surfaceFrac);
+    var profile = columnProfile(img, bg, thresholdFor(o.sensitivity), o.stripFrac);
+    var bottomRow = findBottom(profile);
+    var targets = findTargets(profile, { surfaceFrac: surfaceFrac, bottomRow: bottomRow, staticMask: o.staticMask });
+    return {
+      background: bg,
+      profile: profile,
+      bottomFrac: bottomRow === null ? null : bottomRow / profile.length,
+      targets: targets,
+      exposure: exposureWarning(img),
+    };
+  }
+
+  // 連續兩幀在相近深度都看到才算數，避免單幀雜點；同一個深度帶有冷卻時間，
+  // 整體也有最短間隔，語音才不會一直講個不停。
+  function updateTracker(state, targets, now, cfg) {
+    var c = cfg || {};
+    var tol = c.tolerance || 0.04;
+    var minGap = c.minGapMs || 3000;
+    var bandCooldown = c.bandCooldownMs || 8000;
+    var s = state || { prev: [], lastAlertAt: -Infinity, bands: {} };
+    var centers = targets.map(function (t) { return t.centerFrac; });
+    var confirmed = targets.filter(function (t) {
+      return s.prev.some(function (p) { return Math.abs(p - t.centerFrac) <= tol; });
+    });
+    var alerts = [];
+    var bands = {};
+    Object.keys(s.bands).forEach(function (k) { if (now - s.bands[k] < bandCooldown) bands[k] = s.bands[k]; });
+    var lastAlertAt = s.lastAlertAt;
+    if (confirmed.length && now - lastAlertAt >= minGap) {
+      confirmed.sort(function (a, b) { return b.peak - a.peak || a.centerFrac - b.centerFrac; });
+      for (var i = 0; i < confirmed.length; i++) {
+        var key = String(Math.round(confirmed[i].centerFrac / 0.05));
+        if (bands[key] === undefined) {
+          bands[key] = now;
+          lastAlertAt = now;
+          alerts.push(confirmed[i]);
+          break;
+        }
+      }
+    }
+    return { state: { prev: centers, lastAlertAt: lastAlertAt, bands: bands }, alerts: alerts };
+  }
+
+  function medianOf(values) {
+    var a = values.filter(function (v) { return v !== null && isFinite(v); }).slice().sort(function (p, q) { return p - q; });
+    if (!a.length) return null;
+    return a[a.length >> 1];
+  }
+
+  // 淺水提醒：海底深度取最近幾幀的中位數，低於門檻且過了冷卻才提醒。
+  function shallowCheck(state, bottomDepth, now, threshold, cooldownMs) {
+    var s = state || { recent: [], lastAt: -Infinity };
+    var recent = s.recent.concat([bottomDepth]).slice(-5);
+    var smoothed = medianOf(recent);
+    var limit = Number(threshold);
+    var fire = !!(limit > 0 && smoothed !== null && smoothed < limit && now - s.lastAt >= (cooldownMs || 20000));
+    return { state: { recent: recent, lastAt: fire ? now : s.lastAt }, fire: fire, depth: smoothed };
+  }
+
+  // object-fit: contain 時，原始影格落在元素裡的哪個矩形。
+  function containRect(srcW, srcH, boxW, boxH) {
+    if (!srcW || !srcH || !boxW || !boxH) return null;
+    var scale = Math.min(boxW / srcW, boxH / srcH);
+    var w = srcW * scale;
+    var h = srcH * scale;
+    return { x: (boxW - w) / 2, y: (boxH - h) / 2, w: w, h: h };
+  }
+
+  function boxToSource(px, py, rect) {
+    if (!rect) return null;
+    var u = (px - rect.x) / rect.w;
+    var v = (py - rect.y) / rect.h;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+    return { u: u, v: v };
+  }
+
+  var helpers = {
+    thresholdFor: thresholdFor,
+    normalizeRoi: normalizeRoi,
+    rowToDepth: rowToDepth,
+    formatDepth: formatDepth,
+    alertPhrase: alertPhrase,
+    shallowPhrase: shallowPhrase,
+    estimateBackground: estimateBackground,
+    columnProfile: columnProfile,
+    findBottom: findBottom,
+    findTargets: findTargets,
+    updateStaticEma: updateStaticEma,
+    staticMaskFrom: staticMaskFrom,
+    exposureWarning: exposureWarning,
+    analyzeFrame: analyzeFrame,
+    updateTracker: updateTracker,
+    shallowCheck: shallowCheck,
+    containRect: containRect,
+    boxToSource: boxToSource,
+  };
+
+  // ── 頁面狀態與 DOM ─────────────────────────────────────────────────────
+
+  var KEY = "bjkw-sonar-settings";
+  var PROC_WIDTH = 360;
+  var PROC_INTERVAL_MS = 120;
+
+  var els = {};
+  var stream = null;
+  var source = null;          // video 或 img
+  var testUrl = null;
+  var running = false;
+  var rafId = 0;
+  var lastProc = 0;
+  var roi = null;
+  var picking = null;         // 框選中：null 或 { first: {u,v} | null }
+  var tracker = null;
+  var shallowState = null;
+  var staticEma = null;
+  var lastResult = null;
+  var audioCtx = null;
+  var wakeLock = null;
+  var procCanvas = null;
+  var procCtx = null;
+  var logItems = [];
+
+  function $(id) { return document.getElementById(id); }
+
+  function loadSettings() {
+    try {
+      var raw = window.localStorage.getItem(KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) { return {}; }
+  }
+
+  function saveSettings() {
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify({
+        roi: roi,
+        rangeTop: els.rangeTop.value,
+        rangeBottom: els.rangeBottom.value,
+        shallow: els.shallowAlarm.value,
+        surface: els.surfaceZone.value,
+        sensitivity: els.sensitivity.value,
+        voice: els.voiceOn.checked,
+        beep: els.beepOn.checked,
+      }));
+    } catch (e) { /* 私密瀏覽或空間滿：不影響這一次的使用 */ }
+  }
+
+  function setState(text, kind) {
+    els.state.textContent = text;
+    els.state.className = "state" + (kind ? " " + kind : "");
+  }
+
+  function setReadout(main, sub) {
+    els.readout.textContent = main;
+    var small = document.createElement("small");
+    small.textContent = sub || "";
+    els.readout.appendChild(small);
+  }
+
+  function addLog(text) {
+    var t = new Date();
+    var stamp = t.toLocaleTimeString("zh-TW", { hour12: false });
+    logItems.unshift(stamp + "　" + text);
+    logItems = logItems.slice(0, 8);
+    els.log.textContent = "";
+    logItems.forEach(function (line) {
+      var li = document.createElement("li");
+      li.textContent = line;
+      els.log.appendChild(li);
+    });
+  }
+
+  // iOS 要求聲音與語音的第一次啟用發生在使用者手勢裡，所以在按鈕的同步路徑上先解鎖。
+  function unlockAudio() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx && !audioCtx) audioCtx = new Ctx();
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+    try {
+      if (window.speechSynthesis) {
+        var u = new SpeechSynthesisUtterance(" ");
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      }
+    } catch (e) { /* 沒有語音也照樣能用嗶聲與畫面 */ }
+  }
+
+  function beep() {
+    if (!els.beepOn.checked || !audioCtx) return;
+    try {
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.26);
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function pickVoice() {
+    if (!window.speechSynthesis) return null;
+    var voices = window.speechSynthesis.getVoices() || [];
+    return voices.find(function (v) { return /zh[-_]TW/i.test(v.lang); }) ||
+      voices.find(function (v) { return /^zh/i.test(v.lang); }) || null;
+  }
+
+  function speak(text) {
+    if (!els.voiceOn.checked || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      var voice = pickVoice();
+      if (voice) u.voice = voice;
+      u.lang = voice ? voice.lang : "zh-TW";
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function notify(text) {
+    beep();
+    speak(text);
+    if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) { /* 忽略 */ } }
+    addLog(text);
+  }
+
+  function requestWakeLock() {
+    if (!navigator.wakeLock || !running) return;
+    navigator.wakeLock.request("screen").then(function (lock) { wakeLock = lock; }).catch(function () {
+      setState("螢幕可能會自動關閉：這個瀏覽器不讓網頁保持螢幕常亮，請把自動鎖定時間調長。", "warn");
+    });
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) { try { wakeLock.release(); } catch (e) { /* 忽略 */ } }
+    wakeLock = null;
+  }
+
+  function stopCamera() {
+    if (stream) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null;
+    }
+  }
+
+  function clearTestSource() {
+    if (testUrl) { URL.revokeObjectURL(testUrl); testUrl = null; }
+    els.testImage.hidden = true;
+    els.testImage.removeAttribute("src");
+    els.video.removeAttribute("src");
+    els.video.loop = false;
+  }
+
+  function resetTracking() {
+    tracker = null;
+    shallowState = null;
+    staticEma = null;
+    lastResult = null;
+  }
+
+  function stop(message) {
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    stopCamera();
+    if (els.video.srcObject) els.video.srcObject = null;
+    try { els.video.pause(); } catch (e) { /* 忽略 */ }
+    releaseWakeLock();
+    els.startBtn.disabled = false;
+    els.stopBtn.disabled = true;
+    setState(message || "已停止。", message ? "error" : "");
+    drawOverlay();
+  }
+
+  function sourceSize() {
+    if (!source) return null;
+    if (source === els.video) return { w: els.video.videoWidth, h: els.video.videoHeight };
+    return { w: els.testImage.naturalWidth, h: els.testImage.naturalHeight };
+  }
+
+  function ensureProcCanvas(size) {
+    var w = PROC_WIDTH;
+    var h = Math.max(1, Math.round(PROC_WIDTH * size.h / size.w));
+    if (!procCanvas) {
+      procCanvas = document.createElement("canvas");
+      procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (procCanvas.width !== w || procCanvas.height !== h) {
+      procCanvas.width = w;
+      procCanvas.height = h;
+    }
+  }
+
+  function currentOpts() {
+    return {
+      sensitivity: Number(els.sensitivity.value),
+      surfaceFrac: Number(els.surfaceZone.value) / 100,
+      stripFrac: 0.06,
+      staticMask: staticMaskFrom(staticEma),
+    };
+  }
+
+  function processOnce(now) {
+    var size = sourceSize();
+    if (!size || !size.w || !size.h) return;
+    var r = normalizeRoi(roi);
+    if (!r) {
+      setReadout("還沒框選聲納窗格", "按「框選聲納窗格」，點聲納影像的左上角與右下角");
+      return;
+    }
+    ensureProcCanvas(size);
+    procCtx.drawImage(source, 0, 0, procCanvas.width, procCanvas.height);
+    var px = Math.floor(r.x0 * procCanvas.width);
+    var py = Math.floor(r.y0 * procCanvas.height);
+    var pw = Math.max(4, Math.floor((r.x1 - r.x0) * procCanvas.width));
+    var ph = Math.max(8, Math.floor((r.y1 - r.y0) * procCanvas.height));
+    var img = procCtx.getImageData(px, py, pw, ph);
+    var result = analyzeFrame(img, currentOpts());
+    staticEma = updateStaticEma(staticEma, result.profile);
+    lastResult = result;
+
+    var top = els.rangeTop.value;
+    var bottom = els.rangeBottom.value;
+    var bottomDepth = result.bottomFrac === null ? null : rowToDepth(result.bottomFrac, top, bottom);
+    var tr = updateTracker(tracker, result.targets, now);
+    tracker = tr.state;
+    tr.alerts.forEach(function (t) {
+      var d = rowToDepth(t.centerFrac, top, bottom);
+      if (d !== null) notify(alertPhrase(d));
+    });
+    var sc = shallowCheck(shallowState, bottomDepth, now, els.shallowAlarm.value);
+    shallowState = sc.state;
+    if (sc.fire) notify(shallowPhrase(sc.depth));
+
+    var echoText = result.targets.length
+      ? "回波 " + result.targets.map(function (t) { return formatDepth(rowToDepth(t.centerFrac, top, bottom)); }).join("、") + " m"
+      : "水層沒有回波";
+    var sub = "海底 " + (bottomDepth === null ? "沒偵測到" : formatDepth(bottomDepth) + " m");
+    if (result.exposure === "glare") sub += "　⚠ 畫面太亮，可能是反光";
+    if (result.exposure === "dark") sub += "　⚠ 畫面太暗，確認有對準螢幕";
+    if (rowToDepth(0.5, top, bottom) === null) sub += "　⚠ 量程設定不合理，深度算不出來";
+    setReadout(echoText, sub);
+  }
+
+  function frame(now) {
+    if (!running) return;
+    try {
+      if (now - lastProc >= PROC_INTERVAL_MS) {
+        lastProc = now;
+        processOnce(now);
+      }
+      drawOverlay();
+      rafId = requestAnimationFrame(frame);
+    } catch (e) {
+      stop("判讀時發生錯誤，已停止：" + (e && e.message ? e.message : e));
+    }
+  }
+
+  function fitOverlay() {
+    var c = els.overlay;
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.round(c.clientWidth * dpr);
+    var h = Math.round(c.clientHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    return dpr;
+  }
+
+  function drawOverlay() {
+    var c = els.overlay;
+    var dpr = fitOverlay();
+    var ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    var size = sourceSize();
+    var rect = size ? containRect(size.w, size.h, c.width, c.height) : null;
+    if (!rect) return;
+    ctx.lineWidth = 2 * dpr;
+    ctx.font = (13 * dpr) + "px system-ui,sans-serif";
+
+    if (picking && picking.first) {
+      var fx = rect.x + picking.first.u * rect.w;
+      var fy = rect.y + picking.first.v * rect.h;
+      ctx.strokeStyle = "#5cc8ff";
+      ctx.beginPath();
+      ctx.arc(fx, fy, 8 * dpr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    var r = normalizeRoi(roi);
+    if (!r) return;
+    var x = rect.x + r.x0 * rect.w;
+    var y = rect.y + r.y0 * rect.h;
+    var w = (r.x1 - r.x0) * rect.w;
+    var h = (r.y1 - r.y0) * rect.h;
+    ctx.strokeStyle = "rgba(92,200,255,.9)";
+    ctx.strokeRect(x, y, w, h);
+
+    var surfaceH = h * Number(els.surfaceZone.value) / 100;
+    ctx.fillStyle = "rgba(152,169,187,.18)";
+    ctx.fillRect(x, y, w, surfaceH);
+
+    var sx = x + w * (1 - 0.06);
+    ctx.fillStyle = "rgba(240,185,94,.16)";
+    ctx.fillRect(sx, y, w * 0.06, h);
+
+    if (!lastResult) return;
+    var top = els.rangeTop.value;
+    var bottom = els.rangeBottom.value;
+    if (lastResult.bottomFrac !== null) {
+      var by = y + lastResult.bottomFrac * h;
+      ctx.strokeStyle = "rgba(240,185,94,.95)";
+      ctx.beginPath();
+      ctx.moveTo(x, by);
+      ctx.lineTo(x + w, by);
+      ctx.stroke();
+      ctx.fillStyle = "#f0b95e";
+      ctx.fillText("海底 " + formatDepth(rowToDepth(lastResult.bottomFrac, top, bottom)) + " m", x + 6 * dpr, by - 6 * dpr);
+    }
+    lastResult.targets.forEach(function (t) {
+      var ty = y + t.startFrac * h;
+      var th = Math.max(4 * dpr, (t.endFrac - t.startFrac) * h);
+      ctx.strokeStyle = "#7dff9b";
+      ctx.strokeRect(sx - 6 * dpr, ty, w * 0.06 + 12 * dpr, th);
+      ctx.fillStyle = "#7dff9b";
+      ctx.textAlign = "right";
+      ctx.fillText(formatDepth(rowToDepth(t.centerFrac, top, bottom)) + " m", sx - 10 * dpr, ty + th / 2 + 4 * dpr);
+      ctx.textAlign = "left";
+    });
+  }
+
+  function beginLoop() {
+    running = true;
+    resetTracking();
+    els.startBtn.disabled = true;
+    els.stopBtn.disabled = false;
+    lastProc = 0;
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function start() {
+    unlockAudio();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setState("這個瀏覽器拿不到相機（需要 HTTPS 與支援相機的瀏覽器）。", "error");
+      return;
+    }
+    clearTestSource();
+    els.startBtn.disabled = true;
+    setState("正在要相機權限…");
+    navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    }).then(function (s) {
+      stream = s;
+      els.video.srcObject = s;
+      source = els.video;
+      return els.video.play();
+    }).then(function () {
+      beginLoop();
+      requestWakeLock();
+      setState(normalizeRoi(roi) ? "監看中。" : "相機已開。請先框選聲納窗格。", "ok");
+    }).catch(function (e) {
+      stopCamera();
+      els.startBtn.disabled = false;
+      setState("開不了相機：" + (e && e.name === "NotAllowedError" ? "權限被拒絕，請到瀏覽器的網站設定允許相機。" : (e && e.message ? e.message : e)), "error");
+    });
+  }
+
+  function loadTestFile(file) {
+    if (!file) return;
+    if (running) stop();
+    stopCamera();
+    clearTestSource();
+    unlockAudio();
+    testUrl = URL.createObjectURL(file);
+    if (/^video\//.test(file.type)) {
+      els.video.srcObject = null;
+      els.video.src = testUrl;
+      els.video.loop = true;
+      source = els.video;
+      els.video.play().then(function () {
+        beginLoop();
+        setState("測試中：" + file.name + "（重複播放）", "ok");
+      }).catch(function (e) {
+        setState("這個影片放不出來：" + (e && e.message ? e.message : e), "error");
+      });
+    } else {
+      els.testImage.onload = function () {
+        source = els.testImage;
+        els.testImage.hidden = false;
+        beginLoop();
+        setState("測試中：" + file.name + "。靜態圖只看最右邊那條，框選要對到截圖裡的聲納影像。", "ok");
+      };
+      els.testImage.onerror = function () { setState("讀不了這張圖。", "error"); };
+      els.testImage.src = testUrl;
+    }
+  }
+
+  function onStageTap(ev) {
+    if (!picking) return;
+    var c = els.overlay;
+    var size = sourceSize();
+    var b = c.getBoundingClientRect();
+    var rect = size ? containRect(size.w, size.h, b.width, b.height) : null;
+    if (!rect) {
+      setState("要先有畫面（開相機或載入測試圖）才能框選。", "warn");
+      picking = null;
+      els.roiBtn.classList.remove("on");
+      return;
+    }
+    var p = boxToSource(ev.clientX - b.left, ev.clientY - b.top, rect);
+    if (!p) return;
+    if (!picking.first) {
+      picking.first = p;
+      setState("再點聲納影像的右下角。");
+      drawOverlay();
+      return;
+    }
+    var next = normalizeRoi({ x0: picking.first.u, y0: picking.first.v, x1: p.u, y1: p.v });
+    picking = null;
+    els.roiBtn.classList.remove("on");
+    if (!next) {
+      setState("框太小了，請重新框選。", "warn");
+    } else {
+      roi = next;
+      resetTracking();
+      saveSettings();
+      setState("已框選。" + (running ? "監看中。" : ""), "ok");
+    }
+    drawOverlay();
+  }
+
+  function startPicking() {
+    if (!sourceSize()) {
+      setState("要先有畫面（開相機或載入測試圖）才能框選。", "warn");
+      return;
+    }
+    picking = { first: null };
+    els.roiBtn.classList.add("on");
+    setState("點聲納影像的左上角（不要包到右側的刻度數字）。");
+  }
+
+  function bindOutputs() {
+    els.sensOut.textContent = els.sensitivity.value;
+    els.surfaceOut.textContent = els.surfaceZone.value + "%";
+  }
+
+  function init() {
+    ["video", "testImage", "overlay", "readout", "startBtn", "stopBtn", "roiBtn", "testFile",
+      "voiceTestBtn", "state", "rangeTop", "rangeBottom", "shallowAlarm", "surfaceZone", "surfaceOut",
+      "sensitivity", "sensOut", "voiceOn", "beepOn", "log"].forEach(function (id) { els[id] = $(id); });
+
+    var saved = loadSettings();
+    roi = normalizeRoi(saved.roi);
+    if (saved.rangeTop !== undefined) els.rangeTop.value = saved.rangeTop;
+    if (saved.rangeBottom !== undefined) els.rangeBottom.value = saved.rangeBottom;
+    if (saved.shallow !== undefined) els.shallowAlarm.value = saved.shallow;
+    if (saved.surface !== undefined) els.surfaceZone.value = saved.surface;
+    if (saved.sensitivity !== undefined) els.sensitivity.value = saved.sensitivity;
+    if (saved.voice !== undefined) els.voiceOn.checked = !!saved.voice;
+    if (saved.beep !== undefined) els.beepOn.checked = !!saved.beep;
+    bindOutputs();
+
+    els.startBtn.addEventListener("click", start);
+    els.stopBtn.addEventListener("click", function () { stop(); });
+    els.roiBtn.addEventListener("click", startPicking);
+    els.testFile.addEventListener("change", function () { loadTestFile(els.testFile.files && els.testFile.files[0]); els.testFile.value = ""; });
+    els.voiceTestBtn.addEventListener("click", function () {
+      unlockAudio();
+      var was = els.voiceOn.checked;
+      els.voiceOn.checked = true;
+      beep();
+      speak(alertPhrase(7.5));
+      els.voiceOn.checked = was;
+    });
+    els.overlay.addEventListener("click", onStageTap);
+    ["rangeTop", "rangeBottom", "shallowAlarm", "surfaceZone", "sensitivity", "voiceOn", "beepOn"].forEach(function (id) {
+      els[id].addEventListener("input", function () { bindOutputs(); saveSettings(); drawOverlay(); });
+      els[id].addEventListener("change", function () { bindOutputs(); saveSettings(); });
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && running) requestWakeLock();
+    });
+    window.addEventListener("resize", drawOverlay);
+    if (roi) setReadout("尚未開始", "已記得上次的框選位置");
+  }
+
+  window.SonarApp = { helpers: helpers, init: init };
+  if (!window.__SONAR_SKIP_AUTO_INIT__) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+    else init();
+  }
+})();
+</script>
+</body>
+</html>
