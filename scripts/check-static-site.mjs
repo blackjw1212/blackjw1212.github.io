@@ -184,6 +184,15 @@ for (const rel of [
   "sky/data/bsc5-mag6.json",
   "sky/data/star-names-zh.json",
   "sonar/index.html",
+  // /split/ 的分割引擎在 module worker 裡，編解碼庫由 worker 與主 script 的 import() 取用——
+  // 路徑都寫在 JS 字串中，掃 href/src 的迴圈看不到。漏檔時 Site check 會綠、按下開始才失敗。
+  "split/index.html",
+  "split/worker.mjs",
+  "split/lib/flac.mjs",
+  "split/lib/cue.mjs",
+  "split/lib/wav.mjs",
+  "split/lib/zip.mjs",
+  "split/lib/split.mjs",
   "bjkw_weather.html",
   "404.html",
   "data/stock-risk-feed.json",
@@ -262,8 +271,8 @@ if (has("index.html")) {
   // 這條擋的是「首頁又長出一個會打網路的區塊」。
   assertNoMatch("index.html", html, /stock-risk-feed\.json|bjkw-weather-proxy[^"]*\/health/, "root runtime fetches");
   assertNoMatch("index.html", html, /<script>(?:(?!<\/script>)[\s\S])*<\/script>\s*<\/body>/, "root body script");
-  if (primaryLinks.join("|") !== "stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/|sonar:/sonar/") {
-    fail(`index.html primary entries should be exactly stocks:/stocks/, weather:/weather/, esp32:/esp32/, forscan:/forscan/, flight:/flight/, dash:/dash/, coupon:/coupon/, subtitle:/subtitle/, convert:/convert/, bait:/bait/, float:/float/, sky:/sky/ and sonar:/sonar/, got ${primaryLinks.join(", ")}`);
+  if (primaryLinks.join("|") !== "stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/|sonar:/sonar/|split:/split/") {
+    fail(`index.html primary entries should be exactly stocks:/stocks/, weather:/weather/, esp32:/esp32/, forscan:/forscan/, flight:/flight/, dash:/dash/, coupon:/coupon/, subtitle:/subtitle/, convert:/convert/, bait:/bait/, float:/float/, sky:/sky/, sonar:/sonar/ and split:/split/, got ${primaryLinks.join(", ")}`);
   }
   // 整張卡片就是連結，沒有獨立的 CTA 按鈕了——右上那排路徑列與每張卡右下的
   //「開啟 /xxx/」講的都是同一件事，兩者一起移除，可點範圍改成整張卡。
@@ -826,13 +835,40 @@ if (has("sonar/index.html")) {
   assertMatch("sonar/index.html", html, /function stop\(message\) \{[\s\S]*?stopCamera\(\);/, "sonar stop() must release the camera");
 }
 
+// /split/：整軌＋CUE 分成單曲。這一頁宣稱「逐樣本無損」，那句話靠的是「每一首寫出後都解碼
+// 回來比對 MD5」——兩句必須一起出現；重新編碼造成的大小差異、切點規則與不支援的格式也要講。
+if (has("split/index.html")) {
+  const html = await read("split/index.html");
+  assertMatch("split/index.html", html, /<html lang="zh-Hant">/, "split document language");
+  assertMatch("split/index.html", html, /<title>整軌分割｜BJKW<\/title>/, "split title");
+  assertMatch("split/index.html", html, /<link rel="canonical" href="\/split\/"/, "split canonical");
+  assertMatch("split/index.html", html, /<link rel="manifest" href="\/assets\/images\/site\.webmanifest">/, "split manifest");
+  assertMatch("split/index.html", html, /name="theme-color" content="#101418"/, "split theme color");
+  assertMatch("split/index.html", html, /navigator\.serviceWorker\.register\("\/sw\.js"\)/, "split service worker registration");
+  assertNoMatch("split/index.html", html.slice(html.indexOf("<body")), /https?:\/\//, "split external endpoints");
+  assertNoMatch("split/index.html", html, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|<form\b/, "split outbound request paths");
+  assertMatch("split/index.html", html, /檔案不會離開這台裝置/, "split privacy disclosure");
+  assertMatch("split/index.html", html, /全部運算都在瀏覽器完成/, "split local-only disclosure");
+  assertMatch("split/index.html", html, /逐樣本無損/, "split lossless claim");
+  assertMatch("split/index.html", html, /每一首寫出後都會立刻解碼回來比對 MD5/, "split must say how the lossless claim is checked");
+  assertMatch("split/index.html", html, /檔案大小會和原檔切出來的比例不同/, "split must disclose that tracks are re-encoded");
+  assertMatch("split/index.html", html, /歸在前一首結尾/, "split must disclose where inter-track gaps go");
+  assertMatch("split/index.html", html, /併進第一軌，不丟掉任何樣本/, "split must disclose the lead-in rule");
+  assertMatch("split/index.html", html, /不支援 APE/, "split must name unsupported formats");
+  assertMatch("split/index.html", html, /var LIB = "\/split\/lib\/";/, "split libraries must be same-origin");
+  assertMatch("split/index.html", html, /var WORKER_URL = "\/split\/worker\.mjs";/, "split worker must be same-origin");
+  assertMatch("split/index.html", html, /<script>(?:(?!<\/script>)[\s\S])*<\/script>\s*<\/body>/, "split main script must sit right before </body>");
+  // 同步 revoke 會安靜地取消剛觸發的下載（/subtitle/ 踩過）。
+  assertNoMatch("split/index.html", html, /link\.click\(\);\s*(?:link\.remove\(\);\s*)?URL\.revokeObjectURL/, "split must not revoke a download URL synchronously");
+}
+
 if (has("bjkw_weather.html")) {
   const html = await read("bjkw_weather.html");
   assertMatch("bjkw_weather.html", html, /url=\/weather\//, "meta redirect");
   assertMatch("bjkw_weather.html", html, /window\.location\.replace\(target\)/, "query-preserving redirect");
 }
 
-for (const rel of ["index.html", "stocks/index.html", "market/index.html", "weather/index.html", "esp32/index.html", "forscan/index.html", "forscan/service/index.html", "forscan/sync3/index.html", "forscan/tracker/index.html", "flight/index.html", "dash/index.html", "coupon/index.html", "subtitle/index.html", "convert/index.html", "bait/index.html", "float/index.html", "sky/index.html", "sonar/index.html", "bjkw_weather.html", "404.html"]) {
+for (const rel of ["index.html", "stocks/index.html", "market/index.html", "weather/index.html", "esp32/index.html", "forscan/index.html", "forscan/service/index.html", "forscan/sync3/index.html", "forscan/tracker/index.html", "flight/index.html", "dash/index.html", "coupon/index.html", "subtitle/index.html", "convert/index.html", "bait/index.html", "float/index.html", "sky/index.html", "sonar/index.html", "split/index.html", "bjkw_weather.html", "404.html"]) {
   if (!has(rel)) continue;
   const html = await read(rel);
   for (const match of html.matchAll(/\b(?:href|src|poster)=["'](\/[^"'#]+(?:#[^"']*)?)["']/g)) {

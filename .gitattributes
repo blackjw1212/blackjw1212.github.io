@@ -10,3 +10,7 @@ subtitle/vendor/** binary
 # /convert/ 自帶的 pdf.js、pdf-lib、SheetJS…同理：都是 minified 或二進位（.bcmap、
 # .pfb、.ttf）。行尾轉換對它們沒有好處，逐行 diff 也沒有閱讀價值。
 convert/vendor/** binary
+
+# /split/ 的測試參考檔：FLAC 是二進位；CUE 刻意存成 Big5／GBK／UTF-16 與 CRLF，
+# 行尾轉換或重新編碼都會讓「編碼判斷」那條測試量到的不是原本的位元組。
+backend/test/fixtures/split/** binary

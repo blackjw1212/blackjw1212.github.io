@@ -1,5 +1,5 @@
 /* BJKW Public Console — service worker */
-const VERSION = "bjkw-v17";
+const VERSION = "bjkw-v18";
 const CACHE = `bjkw-${VERSION}`;
 
 /* App shell：可導覽頁面 + 必要圖示。刻意保持輕量，不預載 512k 大圖。 */
@@ -40,6 +40,9 @@ const PRECACHE = [
   "/sky/",
   // /sonar/ 整頁就是一個 HTML，沒有資料檔也沒有函式庫；在海上沒訊號時要開得起來。
   "/sonar/",
+  // /split/ 只放入口 HTML。split/lib/*.mjs 與 worker.mjs 走 cache-first 靜態資產分支，
+  // 真的開這一頁時才進快取（同 /sky/ 的 lib）。改了它們就要 bump VERSION。
+  "/split/",
   "/404.html",
   "/assets/images/site.webmanifest",
   "/assets/images/favicon.svg",

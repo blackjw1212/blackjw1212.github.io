@@ -4,10 +4,10 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>BJKW Console</title>
-<meta name="description" content="BJKW Console，十二個瀏覽器端小工具的入口：股票觀測、天氣與海象、ESP32 韌體、FORScan 設定、機票總成本、騎乘儀表板、優惠疊加、字幕生成、檔案轉換、餌料配方、浮標配鉛與星空辨識。" />
+<meta name="description" content="BJKW Console，十四個瀏覽器端小工具的入口：股票觀測、天氣與海象、ESP32 韌體、FORScan 設定、機票總成本、騎乘儀表板、優惠疊加、字幕生成、檔案轉換、餌料配方、浮標配鉛、星空辨識、魚探判讀與整軌分割。" />
 <link rel="canonical" href="/" />
 <meta property="og:title" content="BJKW Console" />
-<meta property="og:description" content="快速進入股票觀測、天氣與海象、ESP32 韌體、FORScan 設定、機票總成本、騎乘儀表板、優惠疊加、字幕生成、檔案轉換、餌料配方、浮標配鉛與星空辨識。" />
+<meta property="og:description" content="快速進入股票觀測、天氣與海象、ESP32 韌體、FORScan 設定、機票總成本、騎乘儀表板、優惠疊加、字幕生成、檔案轉換、餌料配方、浮標配鉛、星空辨識、魚探判讀與整軌分割。" />
 <meta property="og:type" content="website" />
 <link rel="icon" href="/assets/images/favicon.ico" sizes="any">
 <link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
@@ -66,6 +66,7 @@
   .float-accent{box-shadow:inset 4px 0 0 rgba(45,212,191,.72)}
   .sky-accent{box-shadow:inset 4px 0 0 rgba(138,180,255,.72)}
   .sonar-accent{box-shadow:inset 4px 0 0 rgba(92,200,255,.72)}
+  .split-accent{box-shadow:inset 4px 0 0 rgba(196,148,255,.72)}
   .footnote{margin-top:20px;border-top:1px solid var(--line);padding-top:14px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
   @media (prefers-reduced-motion:reduce){
     .entry{transition:none}
@@ -253,6 +254,17 @@
         <ul>
           <li>判斷的是「有回波」，不是魚種；水草、氣泡、餌魚群都會觸發。</li>
           <li>魚探量程要設成固定值，深度才換算得對。</li>
+        </ul>
+      </div>
+    </a>
+    <a class="entry split-accent" data-primary-entry="split" href="/split/" aria-label="整軌分割 — 開啟 /split/">
+      <div>
+        <small>CUE SPLITTER</small>
+        <h2>整軌分割</h2>
+        <p>把整張專輯的一個 FLAC（或 WAV）依 CUE 切成一首一首的 FLAC，曲名、演出者、專輯一併寫進標籤。</p>
+        <ul>
+          <li>逐樣本無損，每一首都解碼回來比對 MD5。</li>
+          <li>檔案不會離開這台裝置，全部在瀏覽器完成。</li>
         </ul>
       </div>
     </a>
