@@ -76,8 +76,16 @@ test("adding files only builds the plan; splitting waits for the start button", 
   assert.match(script, /startBtn\.addEventListener\("click", start\)/);
 });
 
+test("clearing COMMENT removes every comment tag and nothing else", async () => {
+  const { app } = await loadPage();
+  const tags = [["TITLE", "矛盾"], ["COMMENT", "捌零賴子收藏"], ["comment", "另一筆"], ["ALBUM", "渺小"]];
+  assert.deepEqual(JSON.parse(JSON.stringify(app.helpers.withoutTags(tags, ["COMMENT"]))), [["TITLE", "矛盾"], ["ALBUM", "渺小"]]);
+  assert.equal(tags.length, 4, "the plan's own tag list is not mutated");
+});
+
 test("the worker gets the plan it shows: same start/end and the tags rendered in the list", async () => {
   const { script } = await loadPage();
-  assert.match(script, /return \{ start: t\.start, end: t\.end, comments: plan\.comments\[i\] \};/);
+  assert.match(script, /return \{ start: t\.start, end: t\.end, comments: dropComment \? withoutTags\(plan\.comments\[i\], \["COMMENT"\]\) : plan\.comments\[i\] \};/);
+  assert.match(script, /var dropComment = dropCommentCheck\.checked;/);
   assert.match(script, /new Worker\(WORKER_URL, \{ type: "module" \}\)/);
 });
