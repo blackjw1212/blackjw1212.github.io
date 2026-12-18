@@ -31,7 +31,7 @@ const BLUE_WATER = [20, 60, 140];
 const WHITE_WATER = [235, 236, 232];
 const BOTTOM = [230, 170, 40];
 const ECHO = [200, 40, 30];
-function sonarImage({ width = 120, height = 200, bottomFrac = 0.75, echoes = [], noise = 0, white = false, speckles = 0, lines = [] } = {}) {
+function sonarImage({ width = 120, height = 200, bottomFrac = 0.75, echoes = [], noise = 0, white = false, speckles = 0, lines = [], deepBlue = false, menu = false } = {}) {
   const water = white ? WHITE_WATER : BLUE_WATER;
   const data = new Uint8ClampedArray(width * height * 4);
   let seed = 7;
@@ -43,7 +43,17 @@ function sonarImage({ width = 120, height = 200, bottomFrac = 0.75, echoes = [],
   };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      let c = y >= Math.round(height * bottomFrac) ? BOTTOM : water;
+      // 海底回波是顆粒狀的（真實魚探都是這樣），水層是平滑的。deepBlue 模擬白底調色盤：
+      // 海底上半是黃綠、越深越是藍色的弱回波。
+      let c = water;
+      if (y >= Math.round(height * bottomFrac)) {
+        const g = (rand() - 0.5) * 80;
+        const deep = deepBlue && y > height * (bottomFrac + (1 - bottomFrac) / 2);
+        const base = deep ? [40, 70, 200] : BOTTOM;
+        c = [base[0] + g, base[1] + g, base[2] + g];
+      }
+      // menu：右側 20% 是深色底的彩色圖示（調色盤選單），暖色居多
+      if (menu && x >= width * 0.8) c = (Math.floor(y / 12) % 2) ? [230, 120, 40] : [30, 30, 36];
       for (const e of echoes) {
         const inX = e.x0 === undefined || (x >= Math.round(width * e.x0) && x < Math.round(width * e.x1));
         if (inX && y >= Math.round(height * e.from) && y < Math.round(height * e.to)) c = ECHO;
@@ -101,11 +111,42 @@ function inFrame(screen, { width = 400, height = 520, x = 60, y = 90 } = {}) {
 
 const OPTS = { sensitivity: 5, surfaceFrac: 0.08 };
 
+// 魚探放在相機畫面裡：上方有一大片亮的背景（天空、螢幕上的影片）一路連到畫面邊緣，
+// 下面是有深色外框的魚探螢幕。
+function sceneWithSky(screen, { width = 400, height = 600, x = 70, y = 300 } = {}) {
+  const { img, rect } = inFrame(screen, { width, height, x, y });
+  for (let yy = 0; yy < height * 0.35; yy++) {
+    for (let xx = 0; xx < width; xx++) {
+      const i = (yy * width + xx) * 4;
+      img.data[i] = 190; img.data[i + 1] = 215; img.data[i + 2] = 240;
+    }
+  }
+  return { img, rect };
+}
+
+// 側掃畫面：左右兩半是橘色紋理，中間一條黑色水柱。
+function sideScanImage(width = 280, height = 200) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 11;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const center = x > width * 0.45 && x < width * 0.55;
+      const g = (rand() - 0.5) * 60;
+      const c = center ? [12, 10, 10] : [200 + g, 110 + g, 40 + g / 2];
+      data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
 test("頁面公開的 helper 契約", async () => {
   const { app } = await loadPage();
   for (const name of [
     "thresholdFor", "minBlobFracFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
-    "calibrationRatio", "otsu", "detectScreenRect", "detectDepthDir", "canonicalize", "canonToCam", "nextDir",
+    "calibrationRatio", "otsu", "detectScreenRect", "detectDepthDir", "depthDirScores", "looksLikeSideScan",
+    "lineFeatures", "columnFeatures", "locateNewest", "scrollVotes", "detectScrollDir", "canonicalize", "canonToCam", "nextDir",
     "estimateBackground", "stripBounds", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
     "rowHits", "staticAlpha", "staticMaskFrom", "exposureWarning", "analyzeFrame", "iou", "smoothDetection", "updateTracker", "shallowCheck",
     "containRect", "coverRect", "boxToSource",
@@ -227,6 +268,26 @@ test("找得到相機畫面裡的魚探螢幕", async () => {
   }
 });
 
+test("上方有大片亮背景連到畫面邊緣時，仍然找的是有外框的魚探螢幕", async () => {
+  const { app } = await loadPage();
+  // 實機截圖：螢幕上的影片上半部是天空，第一版把天空當成螢幕
+  const { img, rect } = sceneWithSky(sonarImage({ width: 260, height: 230, white: true }));
+  const got = app.helpers.detectScreenRect(img);
+  assert.ok(got, "應該找得到螢幕");
+  assert.ok(app.helpers.iou(got, rect) > 0.75, `找到的不是魚探螢幕：${JSON.stringify(plain(got))}`);
+});
+
+test("側掃畫面被中間的黑色水柱切成兩半，仍然框成同一塊，並且認得出是側掃", async () => {
+  const { app } = await loadPage();
+  const screen = sideScanImage();
+  const { img, rect } = inFrame(screen, { width: 420, height: 400, x: 60, y: 100 });
+  const got = app.helpers.detectScreenRect(img);
+  assert.ok(got && app.helpers.iou(got, rect) > 0.75, `側掃螢幕沒有框完整：${JSON.stringify(got && plain(got))}`);
+  assert.equal(app.helpers.looksLikeSideScan(screen), true);
+  assert.equal(app.helpers.looksLikeSideScan(sonarImage({ width: 200, height: 200 })), false, "2D 不可以被當成側掃");
+  assert.equal(app.helpers.looksLikeSideScan(sonarImage({ width: 200, height: 200, white: true })), false);
+});
+
 test("整片同一個亮度（沒有螢幕）時回 null，不猜", async () => {
   const { app } = await loadPage();
   const flat = { width: 200, height: 200, data: new Uint8ClampedArray(200 * 200 * 4).fill(90) };
@@ -249,10 +310,79 @@ test("四種擺法都判得出深淺方向，轉回標準方向後判讀結果�
   }
 });
 
+test("白底調色盤深處是藍色弱回波、旁邊開著彩色選單，仍然判成海底在下", async () => {
+  const { app } = await loadPage();
+  // 實機截圖：第二版只看暖度，被右側彩色選單與深處的藍色騙成「海底在右」
+  const img = sonarImage({ width: 260, height: 200, white: true, deepBlue: true, menu: true, bottomFrac: 0.55 });
+  assert.equal(app.helpers.detectDepthDir(img), "down");
+  // 同一張轉 90 度後也要判對（橫的要明顯比較強才換）
+  assert.equal(app.helpers.detectDepthDir(rotateToCamera(sonarImage({ width: 200, height: 200, white: true, deepBlue: true, bottomFrac: 0.55 }), "left")), "left");
+});
+
 test("分不出方向時回 null（整片同色）", async () => {
   const { app } = await loadPage();
   const flat = { width: 50, height: 50, data: new Uint8ClampedArray(50 * 50 * 4).fill(200) };
   assert.equal(app.helpers.detectDepthDir(flat), null);
+});
+
+test("從捲動找最新資料的位置：刻度、A-scope 這些不會捲的東西自動排除", async () => {
+  const { app } = await loadPage();
+  const { columnFeatures, locateNewest } = app.helpers;
+  // 寬 300：左邊 0〜240 是會往左捲的聲納影像，240〜300 是固定不動的刻度與 A-scope
+  const W = 300, Hh = 160, SHIFT = 8, SONAR = 240;
+  let seed = 5;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const tape = Array.from({ length: SONAR + SHIFT }, () => Math.round(Hh * (0.5 + 0.3 * rand())));
+  const frame = (offset) => {
+    const data = new Uint8ClampedArray(W * Hh * 4);
+    for (let y = 0; y < Hh; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        let c;
+        if (x < SONAR) c = y >= tape[x + offset] ? [230, 170, 40] : [20, 60, 140];
+        else c = (y % 20 < 3 && x > SONAR + 30) ? [255, 255, 255] : (x < SONAR + 20 && y > Hh * 0.6 ? [60, 200, 90] : [20, 60, 140]);
+        data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+      }
+    }
+    return { width: W, height: Hh, data };
+  };
+  const prev = columnFeatures(frame(0));
+  const cur = columnFeatures(frame(SHIFT));
+  const loc = locateNewest(cur, prev);
+  assert.ok(loc, "應該看得出在捲");
+  assert.equal(loc.shift, SHIFT);
+  assert.ok(Math.abs(loc.newestFrac - SONAR / W) < 0.03, `最新資料應在 ${SONAR / W}，得到 ${loc.newestFrac}`);
+  assert.equal(locateNewest(prev, prev), null, "畫面沒動（靜態截圖）時回 null");
+});
+
+test("由捲動方向判斷深淺方向：四種擺法都對，而且不看顏色", async () => {
+  const { app } = await loadPage();
+  const { lineFeatures, detectScrollDir } = app.helpers;
+  // 標準方向的捲動畫面：內容往左捲 8 px。故意做成「水層有雜點、海底是純色」，
+  // 這種畫面用紋理判方向會判反，捲動不受影響。
+  const W = 220, Hh = 160, SHIFT = 8;
+  let seed = 9;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const tape = Array.from({ length: W + SHIFT }, () => Math.round(Hh * (0.55 + 0.25 * rand())));
+  const speck = Array.from({ length: (W + SHIFT) * Hh }, () => rand() < 0.08);
+  const frame = (offset) => {
+    const data = new Uint8ClampedArray(W * Hh * 4);
+    for (let y = 0; y < Hh; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const c = y >= tape[x + offset] ? [230, 140, 40] : (speck[(x + offset) * Hh + y] ? [60, 110, 190] : [20, 60, 140]);
+        data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+      }
+    }
+    return { width: W, height: Hh, data };
+  };
+  const a = frame(0), b = frame(SHIFT);
+  for (const dir of ["down", "left", "up", "right"]) {
+    const ca = rotateToCamera(a, dir), cb = rotateToCamera(b, dir);
+    const got = detectScrollDir(lineFeatures(cb, "h"), lineFeatures(ca, "h"), lineFeatures(cb, "v"), lineFeatures(ca, "v"));
+    assert.equal(got, dir, `擺法 ${dir} 由捲動判成 ${got}`);
+  }
+  assert.equal(detectScrollDir(lineFeatures(a, "h"), lineFeatures(a, "h"), lineFeatures(a, "v"), lineFeatures(a, "v")), null, "沒動就回 null");
 });
 
 test("canonToCam 與 canonicalize 用的是同一套座標", async () => {
