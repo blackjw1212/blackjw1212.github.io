@@ -145,7 +145,7 @@ test("頁面公開的 helper 契約", async () => {
   const { app } = await loadPage();
   for (const name of [
     "thresholdFor", "minBlobFracFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
-    "calibrationRatio", "detectScreenRect", "detectDepthDir", "depthDirScores", "looksLikeSideScan",
+    "calibrationRatio", "detectScreenRect", "detectDepthDir", "colorAxisFrom", "axisOf", "reconcileDir", "depthDirScores", "looksLikeSideScan",
     "lineFeatures", "columnFeatures", "locateNewest", "scrollVotes", "detectScrollDir", "canonicalize", "canonToCam", "nextDir",
     "estimateBackground", "stripBounds", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
     "rowHits", "staticAlpha", "staticMaskFrom", "exposureWarning", "analyzeFrame", "iou", "smoothDetection", "updateTracker", "shallowCheck",
@@ -212,11 +212,22 @@ test("水面帶裡、或從水面帶一路連下來的強回波都不算", async
 
 test("離海底太近的回波不報（分不出是魚還是底）", async () => {
   const { app } = await loadPage();
-  // 回波在 144〜147 列，中間隔兩列水，海底從 150 列開始：沒有黏在一起，
-  // 是靠「海底上方留一段間隙」那條規則擋掉的，不是被併進海底。
+  // 回波在 144〜147 列，中間只隔兩列水，海底從 150 列開始：findBottom 會把只隔幾列的段
+  // 併進海底（海底回波裡常夾淡的一兩列），所以海底讀成 0.72〜0.75 都對，重點是不報這條魚。
   const r = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.72, to: 0.74 }] }), OPTS);
-  assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01, `海底應在 0.75，得到 ${r.bottomFrac}`);
+  assert.ok(r.bottomFrac >= 0.715 && r.bottomFrac <= 0.76, `海底應在 0.72〜0.75，得到 ${r.bottomFrac}`);
   assert.equal(r.targets.length, 0);
+  // 隔得夠遠（一成）的魚就不能被併成海底
+  const far = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.6, to: 0.63 }] }), OPTS);
+  assert.ok(Math.abs(far.bottomFrac - 0.75) < 0.01, `海底應在 0.75，得到 ${far.bottomFrac}`);
+});
+
+test("海底中間夾了幾列淡的（底部數字、反光）時，海底的上緣不會被報到縫的下面", async () => {
+  const { app } = await loadPage();
+  const prof = new Array(200).fill(0);
+  for (let y = 120; y < 200; y++) prof[y] = 1;
+  prof[180] = 0.2; prof[181] = 0.3;   // 夾在海底裡的淡縫
+  assert.equal(app.helpers.findBottom(prof), 120);
 });
 
 test("沒有海底的畫面回 null，不猜", async () => {
@@ -361,6 +372,20 @@ test("側掃旁邊分割出一塊海圖時，水柱不在正中間也認得出�
   const crop = new Uint8ClampedArray(pw * ph * 4);
   for (let y = 0; y < ph; y++) crop.set(img.data.subarray(((py + y) * img.width + px) * 4, ((py + y) * img.width + px + pw) * 4), y * pw * 4);
   assert.equal(app.helpers.looksLikeSideScan({ width: pw, height: ph, data: crop }), false, "深藍調色盤的 2D 不可以被當成側掃");
+});
+
+test("顏色很確定深度軸時，另一個軸的捲動（整個螢幕在鏡頭裡晃）不能蓋過顏色", async () => {
+  const { app } = await loadPage();
+  const h = app.helpers;
+  assert.equal(h.colorAxisFrom({ strengthV: 0.7, strengthH: 0 }), "v");
+  assert.equal(h.colorAxisFrom({ strengthV: 0, strengthH: 0.79 }), "h");
+  assert.equal(h.colorAxisFrom({ strengthV: 0.27, strengthH: 0.06 }), null, "沒把握就不擋");
+  assert.equal(h.colorAxisFrom({ strengthV: 0.7, strengthH: 0.4 }), null, "兩軸都有訊號就不擋");
+  assert.equal(h.reconcileDir("right", "down", "v"), "down", "上下晃動不是聲納在捲");
+  assert.equal(h.reconcileDir("up", "down", "v"), "up", "同一軸時捲動仍然優先");
+  assert.equal(h.reconcileDir("right", "left", "h"), "right");
+  assert.equal(h.reconcileDir("right", "down", null), "right", "顏色沒把握時照舊信捲動");
+  assert.equal(h.reconcileDir(null, "down", "v"), "down");
 });
 
 test("整片同一個亮度（沒有螢幕）時回 null，不猜", async () => {
