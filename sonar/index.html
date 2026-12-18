@@ -614,6 +614,26 @@
     return sign > 0 ? "right" : "left";
   }
 
+  // 顏色與紋理有把握的「深度軸」：一個軸很強、另一個軸幾乎沒有訊號才算。
+  // "v"＝海底在上或下，"h"＝海底在左或右，沒把握回 null。
+  function colorAxisFrom(scores) {
+    if (!scores) return null;
+    if (scores.strengthV >= 0.5 && scores.strengthH < 0.25) return "v";
+    if (scores.strengthH >= 0.5 && scores.strengthV < 0.25) return "h";
+    return null;
+  }
+  function axisOf(dir) {
+    return dir === "down" || dir === "up" ? "v" : (dir === "left" || dir === "right" ? "h" : null);
+  }
+  // 聲納只會沿「時間軸」捲動，那條軸一定跟深度軸垂直。顏色已經很確定深度軸時，
+  // 捲動投出另一個軸的方向＝整個螢幕在鏡頭裡移動（手抖、或拍的是一段晃動的影片），
+  // 不是聲納在捲，那一票不算。實機截圖：拍 YouTube 上手持拍攝的魚探畫面，
+  // 顏色判對「海底在下」，捲動被畫面上下晃動騙成「海底在右」而且蓋過顏色。
+  function reconcileDir(motion, color, colorAxis) {
+    if (motion && colorAxis && axisOf(motion) !== colorAxis) return color || null;
+    return motion || color || null;
+  }
+
   // 找最新資料的位置：魚探的 2D 畫面會一直往左捲，刻度數字、A-scope、選單不會跟著捲。
   // 拿現在這一幀跟半秒前比，看哪些欄位的內容是「往左平移過來的」，最右邊那一段就是
   // 最新資料進來的地方。這樣刻度、A-scope、選單不管開不開、放在哪，都會自己被排除。
@@ -796,7 +816,18 @@
   function findBottom(profile) {
     var h = profile.length;
     var minRun = Math.max(3, Math.round(h * 0.06));
-    var runs = runsAbove(profile, 0.5, 0, h).filter(function (r) { return r[1] - r[0] >= minRun; });
+    // 只隔幾列的段先併起來再挑最後一段：海底回波裡常夾一兩列淡的（底部的數字、
+    // 反光），不併的話「最後一段」會從那個縫之後才開始，海底被報得深一大截
+    // （實機截圖：海底約 6 m 報成 9.3 m）；靜態截圖上碎成一小段一小段的海底也要靠這樣才湊得起來。
+    // 代價：緊貼海底（只隔一兩列）的魚會被算成海底的上緣，海底讀數淺一點點，那條魚本來就不報。
+    var gap = Math.max(2, Math.round(h * 0.03));
+    var merged = [];
+    runsAbove(profile, 0.5, 0, h).forEach(function (r) {
+      var last = merged[merged.length - 1];
+      if (last && r[0] - last[1] <= gap) last[1] = r[1];
+      else merged.push([r[0], r[1]]);
+    });
+    var runs = merged.filter(function (r) { return r[1] - r[0] >= minRun; });
     if (!runs.length) return null;
     return runs[runs.length - 1][0];
   }
@@ -1066,6 +1097,9 @@
     axisTrend: axisTrend,
     depthDirScores: depthDirScores,
     detectDepthDir: detectDepthDir,
+    colorAxisFrom: colorAxisFrom,
+    axisOf: axisOf,
+    reconcileDir: reconcileDir,
     looksLikeSideScan: looksLikeSideScan,
     lineFeatures: lineFeatures,
     columnFeatures: columnFeatures,
@@ -1130,6 +1164,7 @@
   var camHistory = [];        // [{t, rect, h, v}]：相機座標下框內的逐線特徵，用來看捲動方向
   var motionVotes = [];       // 最近幾次由捲動推得的方向
   var motionDir = null;
+  var colorAxis = null;        // 顏色有把握的深度軸（colorAxisFrom）
   var resetAt = 0;
   var WARMUP_MS = 2500;
   var audioCtx = null;
@@ -1339,7 +1374,7 @@
   function currentTarget() {
     var rect = roiMode === "manual" ? normalizeRoi(manualRoi) : (detection && detection.rect);
     if (!rect) return null;
-    var dir = dirOverride || motionDir || (detection && detection.dir) || null;
+    var dir = dirOverride || reconcileDir(motionDir, detection && detection.dir, colorAxis);
     return { rect: rect, dir: dir };
   }
 
@@ -1361,7 +1396,7 @@
     var same = prev.rect === rect ? pix : regionPixels(prev.rect);
     var cur = same === pix ? entry : { h: lineFeatures(same, "h"), v: lineFeatures(same, "v") };
     var d = detectScrollDir(cur.h, prev.h, cur.v, prev.v);
-    if (!d) return;
+    if (!d || (colorAxis && axisOf(d) !== colorAxis)) return;
     motionVotes = motionVotes.concat([d]).slice(-7);
     var counts = {};
     motionVotes.forEach(function (x) { counts[x] = (counts[x] || 0) + 1; });
@@ -1375,10 +1410,12 @@
     var rect = roiMode === "manual" ? normalizeRoi(manualRoi) : detectScreenRect(full);
     var dir = null;
     sideScan = false;
+    colorAxis = null;
     if (rect) {
       var pix = regionPixels(rect);
       sideScan = looksLikeSideScan(pix);
       dir = sideScan ? null : detectDepthDir(pix);
+      if (!sideScan) colorAxis = colorAxisFrom(depthDirScores(pix));
     }
     detection = smoothDetection(detection, rect ? { rect: rect, dir: dir } : null);
     updateDetectState();
@@ -1388,7 +1425,7 @@
     var t = currentTarget();
     var mode = roiMode === "manual" ? "手動框選" : "自動偵測";
     if (!t) { els.detectState.textContent = mode + "：找不到魚探螢幕"; return; }
-    var how = dirOverride ? "（手動指定）" : (motionDir ? "（由捲動判斷）" : "（由顏色判斷）");
+    var how = dirOverride ? "（手動指定）" : (motionDir && t.dir === motionDir ? "（由捲動判斷）" : "（由顏色判斷）");
     var dirText = sideScan && !dirOverride ? "側掃畫面（不支援）" : (t.dir ? DIR_LABEL[t.dir] + how : "分不出深淺方向");
     els.detectState.textContent = mode + "：" + dirText;
   }
