@@ -812,6 +812,13 @@ if (has("sonar/index.html")) {
   assertMatch("sonar/index.html", html, /Fish ID/, "sonar must point out the fish finder's own Fish ID beep");
   assertMatch("sonar/index.html", html, /<script>(?:(?!<\/script>)[\s\S])*<\/script>\s*<\/body>/, "sonar main script must sit right before </body>");
   assertNoMatch("sonar/index.html", html, /\.stage canvas\{[^}]*touch-action:\s*none/, "sonar canvas must not swallow pan gestures");
+  // 滿版取景器（使用者要求「相機是全螢幕顯示」）：舞台 100dvh、面板避開瀏海。
+  assertMatch("sonar/index.html", html, /height:100dvh/, "sonar stage must fill the viewport");
+  assertMatch("sonar/index.html", html, /env\(safe-area-inset-top/, "sonar HUD must respect the safe area");
+  assertMatch("sonar/index.html", html, /<summary aria-label="[^"]+"/, "sonar HUD toggle must keep an accessible name");
+  // 自動偵測的方法與它的盲點要說出來：找最大的亮區、靠暖色分深淺、全黑底分不出來。
+  assertMatch("sonar/index.html", html, /找畫面裡最大的一塊亮區/, "sonar must disclose how the screen is located");
+  assertMatch("sonar/index.html", html, /灰階調色盤分不太出來/, "sonar must disclose the orientation blind spot");
   // 例外路徑要把相機關掉：frame() 接住錯誤後呼叫 stop()，stop() 一定要關相機。
   assertMatch("sonar/index.html", html, /function stop\(message\) \{[\s\S]*?stopCamera\(\);/, "sonar stop() must release the camera");
 }

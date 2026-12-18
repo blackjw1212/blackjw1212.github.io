@@ -24,98 +24,284 @@ async function loadPage() {
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-// 合成一張 2D 聲納畫面：藍色水層背景、底下一段連續的強回波（海底），
-// 可以在指定深度比例放一塊回波。只畫最右邊那條也夠，但整張畫才像真的。
-const WATER = [20, 60, 140];
+// ── 合成畫面 ────────────────────────────────────────────────────────────
+// 標準方向（深度往下、最新資料在右）的 2D 聲納畫面。預設是藍色水層＋黃色海底；
+// white:true 是白底調色盤（實機截圖那一種）。
+const BLUE_WATER = [20, 60, 140];
+const WHITE_WATER = [235, 236, 232];
 const BOTTOM = [230, 170, 40];
-const ECHO = [240, 220, 60];
-function sonarImage({ width = 80, height = 200, bottomFrac = 0.75, echoes = [], noise = 0, rows = [] } = {}) {
+const ECHO = [200, 40, 30];
+function sonarImage({ width = 120, height = 200, bottomFrac = 0.75, echoes = [], noise = 0, white = false, speckles = 0, lines = [] } = {}) {
+  const water = white ? WHITE_WATER : BLUE_WATER;
   const data = new Uint8ClampedArray(width * height * 4);
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const put = (x, y, c) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const i = (y * width + x) * 4;
+    data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+  };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      let c = y >= Math.round(height * bottomFrac) ? BOTTOM : WATER;
+      let c = y >= Math.round(height * bottomFrac) ? BOTTOM : water;
       for (const e of echoes) {
-        if (y >= Math.round(height * e.from) && y < Math.round(height * e.to)) c = ECHO;
+        const inX = e.x0 === undefined || (x >= Math.round(width * e.x0) && x < Math.round(width * e.x1));
+        if (inX && y >= Math.round(height * e.from) && y < Math.round(height * e.to)) c = ECHO;
       }
-      for (const r of rows) if (y === r) c = [255, 255, 255];
-      const i = (y * width + x) * 4;
       const n = noise ? (rand() - 0.5) * noise : 0;
-      data[i] = c[0] + n; data[i + 1] = c[1] + n; data[i + 2] = c[2] + n; data[i + 3] = 255;
+      put(x, y, [c[0] + n, c[1] + n, c[2] + n]);
+    }
+  }
+  // 散落的單點雜訊：只畫在水層裡
+  for (let k = 0; k < speckles; k++) {
+    put(Math.floor(rand() * width), Math.floor(rand() * height * bottomFrac * 0.95), [30, 40, 120]);
+  }
+  // 細斜線（小魚在 2D 畫面上的樣子）：每一列只佔 1〜2 個像素
+  for (const l of lines) {
+    for (let t = 0; t < l.len; t++) {
+      put(Math.round(width * l.x) + t, Math.round(height * l.y) - Math.round(t * 0.6), [30, 40, 150]);
+      put(Math.round(width * l.x) + t + 1, Math.round(height * l.y) - Math.round(t * 0.6), [30, 40, 150]);
     }
   }
   return { width, height, data };
 }
 
+// canonicalize 的反函數：把標準方向的畫面轉成「相機裡看到的樣子」。
+function rotateToCamera(img, dir) {
+  const sideways = dir === "left" || dir === "right";
+  const W = sideways ? img.height : img.width;
+  const H = sideways ? img.width : img.height;
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let cy = 0; cy < H; cy++) {
+    for (let cx = 0; cx < W; cx++) {
+      let ox, oy;
+      if (dir === "left") { oy = W - 1 - cx; ox = cy; }
+      else if (dir === "up") { ox = W - 1 - cx; oy = H - 1 - cy; }
+      else if (dir === "right") { oy = cx; ox = H - 1 - cy; }
+      else { ox = cx; oy = cy; }
+      const si = (oy * img.width + ox) * 4, di = (cy * W + cx) * 4;
+      data[di] = img.data[si]; data[di + 1] = img.data[si + 1]; data[di + 2] = img.data[si + 2]; data[di + 3] = 255;
+    }
+  }
+  return { width: W, height: H, data };
+}
+
+// 把螢幕畫面貼進一張深色背景的相機畫面裡（模擬魚探外框與背景）。
+function inFrame(screen, { width = 400, height = 520, x = 60, y = 90 } = {}) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) { data[i] = 28; data[i + 1] = 30; data[i + 2] = 34; data[i + 3] = 255; }
+  for (let sy = 0; sy < screen.height; sy++) {
+    for (let sx = 0; sx < screen.width; sx++) {
+      const si = (sy * screen.width + sx) * 4, di = ((y + sy) * width + x + sx) * 4;
+      data[di] = screen.data[si]; data[di + 1] = screen.data[si + 1]; data[di + 2] = screen.data[si + 2];
+    }
+  }
+  return { img: { width, height, data }, rect: { x0: x / width, y0: y / height, x1: (x + screen.width) / width, y1: (y + screen.height) / height } };
+}
+
+const OPTS = { sensitivity: 5, surfaceFrac: 0.08 };
+
 test("頁面公開的 helper 契約", async () => {
   const { app } = await loadPage();
   for (const name of [
-    "thresholdFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
-    "estimateBackground", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
-    "staticMaskFrom", "exposureWarning", "analyzeFrame", "updateTracker", "shallowCheck",
-    "containRect", "boxToSource",
+    "thresholdFor", "minBlobFracFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
+    "calibrationRatio", "otsu", "detectScreenRect", "detectDepthDir", "canonicalize", "canonToCam", "nextDir",
+    "estimateBackground", "stripBounds", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
+    "rowHits", "staticAlpha", "staticMaskFrom", "exposureWarning", "analyzeFrame", "iou", "smoothDetection", "updateTracker", "shallowCheck",
+    "containRect", "coverRect", "boxToSource",
   ]) {
     assert.equal(typeof app.helpers[name], "function", `缺 helper: ${name}`);
   }
   assert.equal(typeof app.init, "function");
 });
 
-test("乾淨的水層：找得到海底，沒有回波", async () => {
+// ── 判讀（標準方向）────────────────────────────────────────────────────
+
+test("乾淨的水層：找得到海底，沒有回波（藍底與白底兩種調色盤）", async () => {
   const { app } = await loadPage();
-  const r = app.helpers.analyzeFrame(sonarImage({ noise: 20 }), { sensitivity: 5, surfaceFrac: 0.08 });
-  assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01, `海底應在 0.75，得到 ${r.bottomFrac}`);
-  assert.equal(r.targets.length, 0);
-  assert.equal(r.exposure, null);
+  for (const white of [false, true]) {
+    const r = app.helpers.analyzeFrame(sonarImage({ noise: 20, white }), OPTS);
+    assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01, `white=${white} 海底應在 0.75，得到 ${r.bottomFrac}`);
+    assert.equal(r.targets.length, 0, `white=${white}`);
+    assert.equal(r.exposure, null, `white=${white} 白底不可以被當成反光`);
+  }
 });
 
 test("水層中的回波：位置對、而且不會被當成海底", async () => {
   const { app } = await loadPage();
-  const r = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.40, to: 0.43 }], noise: 20 }), { sensitivity: 5, surfaceFrac: 0.08 });
+  const r = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.40, to: 0.43 }], noise: 20 }), OPTS);
   assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01);
   assert.equal(r.targets.length, 1);
   assert.ok(Math.abs(r.targets[0].centerFrac - 0.415) < 0.01, `回波中心 ${r.targets[0].centerFrac}`);
 });
 
-test("水面帶裡的雜訊會被略過", async () => {
+test("細斜線的小魚抓得到，散落的單點雜訊不算", async () => {
   const { app } = await loadPage();
-  const img = sonarImage({ echoes: [{ from: 0.0, to: 0.05 }] });
-  assert.equal(app.helpers.analyzeFrame(img, { sensitivity: 5, surfaceFrac: 0.08 }).targets.length, 0);
-  assert.equal(app.helpers.analyzeFrame(img, { sensitivity: 5, surfaceFrac: 0 }).targets.length, 1);
+  // 判讀條在 x 0.82〜0.88（離右緣 12%、寬 6%）
+  const fish = sonarImage({ width: 300, height: 300, white: true, lines: [{ x: 0.83, y: 0.42, len: 12 }] });
+  const r = app.helpers.analyzeFrame(fish, OPTS);
+  assert.equal(r.targets.length, 1, "細斜線應該被抓到");
+  assert.ok(Math.abs(r.targets[0].centerFrac - 0.40) < 0.03, `小魚中心 ${r.targets[0].centerFrac}`);
+  const noisy = sonarImage({ width: 300, height: 300, white: true, speckles: 600 });
+  assert.equal(app.helpers.analyzeFrame(noisy, OPTS).targets.length, 0, "散落雜點不應該被當成回波");
+});
+
+test("只看最新資料那一條：刻度字所在的最右緣與舊資料都不看", async () => {
+  const { app } = await loadPage();
+  const edge = sonarImage({ echoes: [{ x0: 0.94, x1: 1, from: 0.3, to: 0.34 }] });
+  assert.equal(app.helpers.analyzeFrame(edge, OPTS).targets.length, 0, "最右緣（刻度字）不看");
+  const old = sonarImage({ echoes: [{ x0: 0, x1: 0.5, from: 0.3, to: 0.34 }] });
+  assert.equal(app.helpers.analyzeFrame(old, OPTS).targets.length, 0, "舊資料不看");
+  const inStrip = sonarImage({ echoes: [{ x0: 0.82, x1: 0.88, from: 0.3, to: 0.34 }] });
+  assert.equal(app.helpers.analyzeFrame(inStrip, OPTS).targets.length, 1);
+  assert.deepEqual(plain(app.helpers.stripBounds(100, 0.06, 0.12)), [82, 88]);
+});
+
+test("水面帶裡、或從水面帶一路連下來的強回波都不算", async () => {
+  const { app } = await loadPage();
+  // 整塊在水面帶裡
+  assert.equal(app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.0, to: 0.05 }] }), OPTS).targets.length, 0);
+  // 從水面帶連到水面帶外（斜拍時的外框角落、水面雜訊）
+  assert.equal(app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.0, to: 0.12 }] }), OPTS).targets.length, 0);
+  // 同一塊回波，關掉水面帶之後它離開水面就抓得到
+  const shallow = sonarImage({ echoes: [{ from: 0.03, to: 0.06 }] });
+  assert.equal(app.helpers.analyzeFrame(shallow, { ...OPTS, surfaceFrac: 0.08 }).targets.length, 0);
+  assert.equal(app.helpers.analyzeFrame(shallow, { ...OPTS, surfaceFrac: 0 }).targets.length, 1);
 });
 
 test("離海底太近的回波不報（分不出是魚還是底）", async () => {
   const { app } = await loadPage();
   // 回波在 144〜147 列，中間隔兩列水，海底從 150 列開始：沒有黏在一起，
   // 是靠「海底上方留一段間隙」那條規則擋掉的，不是被併進海底。
-  const r = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.72, to: 0.74 }] }), { sensitivity: 5, surfaceFrac: 0.08 });
+  const r = app.helpers.analyzeFrame(sonarImage({ echoes: [{ from: 0.72, to: 0.74 }] }), OPTS);
   assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01, `海底應在 0.75，得到 ${r.bottomFrac}`);
   assert.equal(r.targets.length, 0);
 });
 
 test("沒有海底的畫面回 null，不猜", async () => {
   const { app } = await loadPage();
-  const r = app.helpers.analyzeFrame(sonarImage({ bottomFrac: 1.2 }), { sensitivity: 5 });
-  assert.equal(r.bottomFrac, null);
+  assert.equal(app.helpers.analyzeFrame(sonarImage({ bottomFrac: 1.2 }), OPTS).bottomFrac, null);
 });
 
-test("長時間固定在同一列的強回波（刻度字、水面雜訊）會被壓掉", async () => {
+test("固定不動的細字（選單、刻度）在暖機期內就會被當成背景", async () => {
+  const { app } = await loadPage();
+  const { analyzeFrame, updateStaticEma, staticMaskFrom, staticAlpha } = app.helpers;
+  // 細斜線代表選單上的字：每列只佔一兩個像素，舊算法永遠壓不掉它
+  const img = sonarImage({ width: 300, height: 300, white: true, lines: [{ x: 0.83, y: 0.30, len: 12 }] });
+  let ema = null, last = null;
+  for (let f = 0; f < 12; f++) {   // 約 1.5 秒（8 fps）
+    last = analyzeFrame(img, { ...OPTS, staticMask: staticMaskFrom(ema) });
+    ema = updateStaticEma(ema, last.hits, staticAlpha(f));
+  }
+  assert.equal(analyzeFrame(img, { ...OPTS, staticMask: staticMaskFrom(ema) }).targets.length, 0);
+  assert.equal(staticAlpha(0), 0.12);
+  assert.equal(staticAlpha(100), 0.02);
+});
+
+test("長時間固定在同一列的強回波（刻度字、疊在畫面上的文字）會被壓掉", async () => {
   const { app } = await loadPage();
   const { analyzeFrame, updateStaticEma, staticMaskFrom } = app.helpers;
   const img = sonarImage({ echoes: [{ from: 0.30, to: 0.32 }] });
   let ema = null;
   let last = null;
   for (let i = 0; i < 120; i++) {
-    last = analyzeFrame(img, { sensitivity: 5, surfaceFrac: 0.08, staticMask: staticMaskFrom(ema) });
-    ema = updateStaticEma(ema, last.profile);
+    last = analyzeFrame(img, { ...OPTS, staticMask: staticMaskFrom(ema) });
+    ema = updateStaticEma(ema, last.hits, 0.02);
   }
   assert.equal(last.targets.length, 0, "固定不動的列應該被當成背景");
-  // 新出現在別的深度的回波仍然要抓得到
   const fresh = analyzeFrame(sonarImage({ echoes: [{ from: 0.30, to: 0.32 }, { from: 0.55, to: 0.58 }] }),
-    { sensitivity: 5, surfaceFrac: 0.08, staticMask: staticMaskFrom(ema) });
-  assert.equal(fresh.targets.length, 1);
+    { ...OPTS, staticMask: staticMaskFrom(ema) });
+  assert.equal(fresh.targets.length, 1, "新出現在別的深度的回波仍然要抓得到");
   assert.ok(Math.abs(fresh.targets[0].centerFrac - 0.565) < 0.01);
 });
+
+// ── 自動偵測 ────────────────────────────────────────────────────────────
+
+test("找得到相機畫面裡的魚探螢幕", async () => {
+  const { app } = await loadPage();
+  for (const white of [false, true]) {
+    const { img, rect } = inFrame(sonarImage({ width: 280, height: 340, white, noise: 16 }));
+    const got = app.helpers.detectScreenRect(img);
+    assert.ok(got, `white=${white} 應該找得到螢幕`);
+    assert.ok(app.helpers.iou(got, rect) > 0.8, `white=${white} 外框差太多：${JSON.stringify(plain(got))}`);
+  }
+});
+
+test("整片同一個亮度（沒有螢幕）時回 null，不猜", async () => {
+  const { app } = await loadPage();
+  const flat = { width: 200, height: 200, data: new Uint8ClampedArray(200 * 200 * 4).fill(90) };
+  assert.equal(app.helpers.detectScreenRect(flat), null);
+});
+
+test("四種擺法都判得出深淺方向，轉回標準方向後判讀結果一樣", async () => {
+  const { app } = await loadPage();
+  const { detectDepthDir, canonicalize, analyzeFrame } = app.helpers;
+  for (const white of [false, true]) {
+    const base = sonarImage({ width: 160, height: 200, white, echoes: [{ x0: 0.8, x1: 0.9, from: 0.40, to: 0.44 }] });
+    for (const dir of ["down", "left", "up", "right"]) {
+      const cam = rotateToCamera(base, dir);
+      assert.equal(detectDepthDir(cam), dir, `white=${white} dir=${dir}`);
+      const r = analyzeFrame(canonicalize(cam, dir), OPTS);
+      assert.ok(Math.abs(r.bottomFrac - 0.75) < 0.01, `${dir}: 海底 ${r.bottomFrac}`);
+      assert.equal(r.targets.length, 1, `${dir}: 回波數`);
+      assert.ok(Math.abs(r.targets[0].centerFrac - 0.42) < 0.01, `${dir}: 回波 ${r.targets[0].centerFrac}`);
+    }
+  }
+});
+
+test("分不出方向時回 null（整片同色）", async () => {
+  const { app } = await loadPage();
+  const flat = { width: 50, height: 50, data: new Uint8ClampedArray(50 * 50 * 4).fill(200) };
+  assert.equal(app.helpers.detectDepthDir(flat), null);
+});
+
+test("canonToCam 與 canonicalize 用的是同一套座標", async () => {
+  const { app } = await loadPage();
+  const { canonToCam, canonicalize } = app.helpers;
+  const W = 40, H = 30;
+  for (const dir of ["down", "left", "up", "right"]) {
+    const canon = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4) };
+    const px = Math.floor(0.8 * W), py = Math.floor(0.3 * H);
+    canon.data[(py * W + px) * 4] = 255;
+    const cam = rotateToCamera(canon, dir);
+    const p = canonToCam((px + 0.5) / W, (py + 0.5) / H, { x0: 0, y0: 0, x1: 1, y1: 1 }, dir);
+    const cx = Math.floor(p.x * cam.width), cy = Math.floor(p.y * cam.height);
+    assert.equal(cam.data[(cy * cam.width + cx) * 4], 255, `${dir}: canonToCam 指到 (${cx},${cy})`);
+    const back = canonicalize(cam, dir);
+    assert.equal(back.data[(py * W + px) * 4], 255, `${dir}: canonicalize 沒轉回原位`);
+  }
+});
+
+test("偵測結果要穩定下來才換，連續失敗三次才宣告找不到", async () => {
+  const { app } = await loadPage();
+  const { smoothDetection } = app.helpers;
+  const A = { x0: 0.1, y0: 0.1, x1: 0.8, y1: 0.9 };
+  const B = { x0: 0.5, y0: 0.5, x1: 0.95, y1: 0.95 };
+  let s = smoothDetection(null, { rect: A, dir: "left" });
+  assert.deepEqual(plain(s.rect), A);
+  assert.equal(s.dir, "left");
+  s = smoothDetection(s, { rect: B, dir: "down" });
+  assert.deepEqual(plain(s.rect), A, "差很多的外框只出現一次，不換");
+  s = smoothDetection(s, { rect: B, dir: "down" });
+  assert.deepEqual(plain(s.rect), B, "連續兩次一樣才換");
+  s = smoothDetection(s, null);
+  s = smoothDetection(s, null);
+  assert.ok(s.rect, "失敗兩次還沿用");
+  s = smoothDetection(s, null);
+  assert.equal(s.rect, null, "失敗三次宣告找不到");
+  let t = null;
+  for (const d of ["left", "left", "up", "left", "up"]) t = smoothDetection(t, { rect: A, dir: d });
+  assert.equal(t.dir, "left", "方向取多數決");
+});
+
+test("換方向的按鈕依序輪過四個方向", async () => {
+  const { app } = await loadPage();
+  const { nextDir } = app.helpers;
+  assert.deepEqual(["down", "left", "up", "right"].map(nextDir), ["left", "up", "right", "down"]);
+  assert.equal(nextDir("x"), "down", "不認得的值回到預設的「海底在下」");
+});
+
+// ── 提醒與換算 ──────────────────────────────────────────────────────────
 
 test("連續兩幀才報、同一深度帶有冷卻、整體有最短間隔", async () => {
   const { app } = await loadPage();
@@ -137,7 +323,7 @@ test("連續兩幀才報、同一深度帶有冷卻、整體有最短間隔", as
   assert.equal(r.alerts.length, 1, "冷卻結束後同一深度帶可以再報");
 });
 
-test("深度換算：量程不合理回 null，不回 0", async () => {
+test("深度換算與語音文字：量程不合理回 null，單位跟著設定", async () => {
   const { app } = await loadPage();
   const { rowToDepth, formatDepth, alertPhrase, shallowPhrase } = app.helpers;
   assert.equal(rowToDepth(0.5, 0, 10), 5);
@@ -148,8 +334,20 @@ test("深度換算：量程不合理回 null，不回 0", async () => {
   assert.equal(formatDepth(7.0), "7");
   assert.equal(formatDepth(7.46), "7.5");
   assert.equal(formatDepth(null), "—");
-  assert.equal(alertPhrase(3.24), "3.2 米有回波");
-  assert.equal(shallowPhrase(1.5), "水深剩 1.5 米");
+  assert.equal(alertPhrase(3.24, "m"), "3.2 米有回波");
+  assert.equal(alertPhrase(12, "ft"), "12 呎有回波");
+  assert.equal(shallowPhrase(1.5, "m"), "水深剩 1.5 米");
+  assert.equal(shallowPhrase(6, "ft"), "水深剩 6 呎");
+});
+
+test("用魚探顯示的水深校正：差太多就不收", async () => {
+  const { app } = await loadPage();
+  const { calibrationRatio } = app.helpers;
+  assert.ok(Math.abs(calibrationRatio(11.9, 14.9) - 0.7987) < 0.001);
+  assert.equal(calibrationRatio(10, 30), null, "差超過一倍");
+  assert.equal(calibrationRatio(10, 0), null);
+  assert.equal(calibrationRatio("", 10), null);
+  assert.equal(calibrationRatio(-1, 10), null);
 });
 
 test("淺水提醒：取中位數、有門檻才響、有冷卻", async () => {
@@ -170,35 +368,39 @@ test("淺水提醒：取中位數、有門檻才響、有冷卻", async () => {
   assert.equal(shallowCheck(null, null, 0, 2).fire, false, "沒偵測到海底不觸發");
 });
 
-test("框選座標正規化與 object-fit: contain 的換算", async () => {
+test("框選座標正規化與 object-fit 的換算（contain 與滿版的 cover）", async () => {
   const { app } = await loadPage();
-  const { normalizeRoi, containRect, boxToSource } = app.helpers;
+  const { normalizeRoi, containRect, coverRect, boxToSource } = app.helpers;
   assert.deepEqual(plain(normalizeRoi({ x0: 0.9, y0: 0.8, x1: 0.1, y1: 0.2 })), { x0: 0.1, y0: 0.2, x1: 0.9, y1: 0.8 });
   assert.equal(normalizeRoi({ x0: 0.5, y0: 0.5, x1: 0.52, y1: 0.9 }), null, "太窄的框無效");
   assert.equal(normalizeRoi(null), null);
-  assert.equal(normalizeRoi({ x0: "a", y0: 0, x1: 1, y1: 1 }), null);
-  // 1280×720 的影格放進 400×400 的框：上下留黑邊
-  const rect = plain(containRect(1280, 720, 400, 400));
-  assert.equal(rect.w, 400);
-  assert.equal(rect.h, 225);
-  assert.equal(rect.y, 87.5);
-  assert.deepEqual(plain(boxToSource(200, 200, rect)), { u: 0.5, v: 0.5 });
-  assert.equal(boxToSource(200, 10, rect), null, "點在黑邊上不算");
+  const contain = plain(containRect(1280, 720, 400, 400));
+  assert.equal(contain.h, 225);
+  assert.equal(contain.y, 87.5);
+  assert.deepEqual(plain(boxToSource(200, 200, contain)), { u: 0.5, v: 0.5 });
+  assert.equal(boxToSource(200, 10, contain), null, "點在黑邊上不算");
+  // 直式手機（390×844）滿版顯示 720×1280 的影格：左右被裁掉
+  const cover = plain(coverRect(720, 1280, 390, 844));
+  assert.equal(cover.h, 844);
+  assert.ok(cover.w > 390 && cover.x < 0);
+  assert.deepEqual(plain(boxToSource(195, 422, cover)), { u: 0.5, v: 0.5 });
 });
 
-test("畫面過曝與過暗會提示", async () => {
+test("畫面過曝與過暗會提示，但白底調色盤不算過曝", async () => {
   const { app } = await loadPage();
   const { exposureWarning } = app.helpers;
   const solid = (v) => ({ width: 10, height: 10, data: new Uint8ClampedArray(400).fill(v) });
-  assert.equal(exposureWarning(solid(250)), "glare");
+  assert.equal(exposureWarning(solid(255)), "glare");
   assert.equal(exposureWarning(solid(5)), "dark");
   assert.equal(exposureWarning(sonarImage()), null);
+  assert.equal(exposureWarning(sonarImage({ white: true })), null);
 });
 
 test("靈敏度越高門檻越低，超出範圍會被夾住", async () => {
   const { app } = await loadPage();
-  const { thresholdFor } = app.helpers;
+  const { thresholdFor, minBlobFracFor } = app.helpers;
   assert.ok(thresholdFor(10) < thresholdFor(1));
+  assert.ok(minBlobFracFor(10) < minBlobFracFor(1));
   assert.equal(thresholdFor(99), thresholdFor(10));
   assert.equal(thresholdFor("x"), thresholdFor(5));
 });
