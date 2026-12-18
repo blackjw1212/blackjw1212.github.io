@@ -1,5 +1,5 @@
 /* BJKW Public Console — service worker */
-const VERSION = "bjkw-v16";
+const VERSION = "bjkw-v17";
 const CACHE = `bjkw-${VERSION}`;
 
 /* App shell：可導覽頁面 + 必要圖示。刻意保持輕量，不預載 512k 大圖。 */
@@ -38,6 +38,8 @@ const PRECACHE = [
   // 那會讓只想看 /stocks/ 的訪客先吞下整份星表。它們走下面既有的 cache-first
   // 靜態資產分支，真的開這一頁時才進快取。
   "/sky/",
+  // /sonar/ 整頁就是一個 HTML，沒有資料檔也沒有函式庫；在海上沒訊號時要開得起來。
+  "/sonar/",
   "/404.html",
   "/assets/images/site.webmanifest",
   "/assets/images/favicon.svg",
