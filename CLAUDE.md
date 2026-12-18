@@ -147,7 +147,7 @@ Artifact，唯讀、資料寫在行內 script 的 `car`／`plan`／`records`，�
 比一般 lint 嚴格很多，改頁面前先知道它管什麼，否則 CI 會紅：
 
 - **首頁主要入口被釘死**為
-  `stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/`，
+  `stocks:/stocks/|weather:/weather/|esp32:/esp32/|forscan:/forscan/|flight:/flight/|dash:/dash/|coupon:/coupon/|subtitle:/subtitle/|convert:/convert/|bait:/bait/|float:/float/|sky:/sky/|sonar:/sonar/|split:/split/`，
   順序與 href 都要一致（**字面值在條件與錯誤訊息各出現一次，兩處都要改**）。
   卡片數量不是硬編碼，是 `cards.length !== primaryLinks.length`。
   `data-primary-entry` 必須寫在 `href` 之前，否則抓取的正則對不上。
@@ -181,7 +181,7 @@ Artifact，唯讀、資料寫在行內 script 的 `car`／`plan`／`records`，�
 ## 部署：`pages-deploy.yml` 的 allowlist
 
 ```
-cp -R index.html bjkw_weather.html 404.html sw.js esp32 forscan stocks market weather flight dash coupon subtitle convert bait float sky data assets dist/
+cp -R index.html bjkw_weather.html 404.html sw.js esp32 forscan stocks market weather flight dash coupon subtitle convert bait float sky sonar split data assets dist/
 ```
 
 **新增頂層頁面目錄一定要加進這行**，並同步加進 `sw.js` 的 `PRECACHE`（順手 bump `VERSION`，
@@ -1217,6 +1217,41 @@ vendor 自帶且不進 `sw.js` 的 `PRECACHE`）。下面只記這一頁**額外
   自動外框通常比聲納區大一點，所以有「用魚探顯示的水深校正」（倍數 0.5〜2 之外不收）。
 - **取景器滿版用 `object-fit: cover`**（第一版是 contain＋手動框選）。點擊與疊圖都走 `coverRect`。
 - **真機（手機實拍、反光、防水袋）還沒驗過**。
+
+## `/split/`：整軌＋CUE 分成單曲 FLAC
+
+骨架照 `/sky/`：頁面主 script 是 classic、緊貼 `</body>`（`window.SplitApp.helpers`、
+`__SPLIT_SKIP_AUTO_INIT__`），編解碼庫是 `split/lib/*.mjs` 原生 ESM，`node --test` 直接 import；
+分割跑在 `split/worker.mjs`（module worker）。lib 與 worker 都靠 `import()`／`new Worker()` 取用，
+已在 `mustExist` 逐檔點名。**改了 lib 或 worker 就要 bump `sw.js` 的 `VERSION`**（cache-first）。
+
+- **為什麼自己寫 FLAC 編解碼，不用 ffmpeg.wasm**：`/convert/` 那節記過，`@ffmpeg/core` 單執行緒版
+  61.69 MB、多執行緒在 Pages 開不起來。整個 `split/lib/` 是幾十 KB、零相依。
+- **無損的證據有兩條，畫面兩條都講**：(1) 每一首寫出後用同一個解碼器解回來比 MD5，不符就停；
+  (2) 整條原檔的解碼結果對原檔 STREAMINFO 的 MD5——那是原編碼器寫的，所以它是解碼器的獨立錨點。
+  `split-lib.test.js` 用 libFLAC 1.4.3（-8、-5、帶 CUESHEET）與 ffmpeg（compression 12、mid_side、
+  exact rice）產生的三個參考檔釘住解碼器，檔在 `backend/test/fixtures/split/`。CI 沒有 `flac`，
+  所以參考檔是 commit 進去的，不是測試時產生的。
+- **重新編碼的檔案比原檔大一點**：固定預測＋最多 12 階 LPC、只用一種窗。真實音樂實測
+  （2026-12-18，使用者的田馥甄《渺小》整軌，libFLAC 1.3.1 編的 289.4 MB）十首合計 290.1 MB，
+  **大 0.23%**；合成測試素材上比 `flac -8` 大 1〜5%（合成訊號比真實音樂難壓）。
+  頁面寫「通常大幾個百分比」，不要寫成「一樣大」。
+  LPC 階數估計會漏掉低階，所以 `encodeSubframe` 另外實算 3 個候選階數（實測省 2.6 個百分點、
+  慢約 30%）。
+- **切點規則**＝foobar2000／EAC 預設：從 INDEX 01 起；軌間間隙（下一首 INDEX 00〜01）歸前一首；
+  第一軌 INDEX 01 之前的音訊併進第一首。定義性檢查：全部單曲首尾相接＝原檔逐樣本（測試釘住）。
+  多 FILE 的 CUE（每軌一檔）直接拒絕，不猜。
+- **CUE 編碼判斷**：BOM → UTF-16 零位元組 → 嚴格 UTF-8 → Big5／GBK／Shift_JIS 用常用字表打分
+  （錯的那種解出來多是罕用字）。頁面留手動選單，因為打分只是啟發式；換編碼會作廢已切好的檔
+  （標籤是用舊曲名寫的），換檔名格式則只改名。
+- **速度**（2026-12-18，這個雙核雲端容器的 headless Chrome）：10 分鐘合成整軌 20.5 秒；
+  使用者那張 44:35 的真實整軌 92.8 秒（含逐首驗證），約 29 倍即時——頁面寫的「50 分鐘一到兩分鐘」
+  由此而來。瀏覽器產出與 Node 跑同一套 lib 的產出逐位元組相同。手機沒量過。
+- **真實 CUE 的形狀**：那張的 CUE 是 **GBK 編碼、內容卻是繁體字**（GBK 收得下繁體），偵測判對；
+  而且 `REM GENRE/DATE/COMMENT` 寫在**每一首底下**而不是整張那層，所以 `buildTrackComments`
+  讀 `track.rem` 優先、再退回整張的 `rem`、再退回原檔標籤。
+- **真機沒驗過**：Android／iOS 上的記憶體上限（切好的檔都以 Blob 留在分頁裡）與 module worker
+  行為都還沒在真手機上跑。
 
 ## `/weather/`：版面基線與已接受的取捨
 

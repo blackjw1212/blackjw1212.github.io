@@ -1,5 +1,15 @@
 # Changes
 
+## CUE Splitter
+
+- Added `/split/` — split a whole-album FLAC (or integer-PCM WAV) into per-track FLAC files using a CUE sheet, entirely in the browser; files never leave the device.
+- CUE sources, in order: an external `.cue` (UTF-8 / UTF-16 / Big5 / GBK / Shift_JIS, auto-detected with a manual override), a `CUESHEET=` Vorbis comment, or the FLAC CUESHEET metadata block.
+- Cut rules match foobar2000/EAC defaults: each track starts at its INDEX 01, inter-track gaps go to the end of the previous track, audio before track 1's INDEX 01 is folded into track 1 — so the tracks concatenate back to the exact source.
+- Codec is hand-written (`split/lib/flac.mjs`, no dependencies): a full FLAC decoder (fixed/LPC/escape/wasted bits/all stereo modes, CRC-8/CRC-16 checked) and an encoder (fixed + LPC up to order 12, Rice partitions with escape). Every written track is decoded again and its MD5 compared before it is handed over; the whole decode is also checked against the source's STREAMINFO MD5.
+- Tags: title/performer/album/date/genre/ISRC from the CUE; other album tags kept; ReplayGain and embedded CUE dropped. Cover art is copied to each track (optional). Windows-unsafe characters in file names become their full-width forms.
+- Downloads per track, as one stored (uncompressed) ZIP with UTF-8 names, or straight into a folder via the File System Access API where available.
+- Tests: `backend/test/split-lib.test.js` (decoder checked against FLAC files written by libFLAC 1.4.3 and ffmpeg, encoder round trips, CUE parsing/encodings/cut rules, end-to-end splits, ZIP layout) and `backend/test/split-page.test.js`.
+
 ## FORScan Console
 
 - Added `/forscan/` — a static, multi-dimensional reference of FORScan-adjustable items for the Ford Focus Mk3.5 (2015-2018), covering comfort, instrument cluster, infotainment, and service functions.

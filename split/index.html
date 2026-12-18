@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>整軌分割｜BJKW</title>
+<meta name="description" content="把整張專輯的一個 FLAC（或 WAV）依 CUE 切成一首一首的 FLAC，帶曲名與專輯標籤。逐樣本無損，每一首寫出後都解碼回來比對 MD5，檔案全程留在本機。" />
+<link rel="canonical" href="/split/" />
+<meta property="og:title" content="整軌分割｜BJKW" />
+<meta property="og:description" content="FLAC＋CUE 分軌成單曲，逐樣本無損，檔案不會離開這台裝置。" />
+<meta property="og:type" content="website" />
+<link rel="icon" href="/assets/images/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/images/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/assets/images/site.webmanifest">
+<meta name="theme-color" content="#101418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="分軌">
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+</script>
+<style>
+  :root{
+    --bg:#101418;--surface:#151c23;--panel:#19232c;--line:#31404b;
+    --ink:#f3f7f4;--soft:#b8c4c0;--faint:#82908c;--teal:#42b8a8;--cyan:#67c7e5;
+    --amber:#d9a64c;--green:#77d66e;--red:#e07a6a;--shadow:0 18px 50px rgba(0,0,0,.25);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none !important}
+  body{min-height:100vh;background:var(--bg);color:var(--ink);font-family:"Noto Sans TC",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.55}
+  a{color:inherit}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;color:var(--cyan)}
+  .shell{width:min(1120px,calc(100% - 32px));margin:0 auto;padding:28px 0 38px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:24px}
+  .brand{display:flex;align-items:center;gap:12px;min-width:0}
+  .brand img{width:34px;height:34px;flex:0 0 auto}
+  .brand-kicker{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--teal);font-size:11px;line-height:1.1}
+  .brand-title{font-weight:900;font-size:17px;letter-spacing:0}
+  .back{color:var(--faint);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;text-decoration:none}
+  .back:hover{color:var(--cyan)}
+  .hero{border:1px solid var(--line);border-radius:8px;background:linear-gradient(135deg,#172029 0%,#12181f 100%);box-shadow:var(--shadow);padding:26px;margin-bottom:18px}
+  .eyebrow{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--amber);font-size:12px;font-weight:800}
+  h1{max-width:760px;margin-top:10px;font-size:clamp(28px,4.5vw,46px);line-height:1.1;font-weight:900}
+  .lead{max-width:760px;margin-top:14px;color:var(--soft);font-size:15px}
+  .notes{margin-top:18px;display:grid;gap:8px}
+  .note{display:flex;gap:9px;align-items:flex-start;color:var(--soft);font-size:13px}
+  .note b{flex:0 0 auto;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:800;color:var(--amber);padding-top:2px;min-width:64px}
+  .note.privacy b{color:var(--green)}
+  .group{margin-top:26px}
+  .panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+  .btn{border:1px solid rgba(103,199,229,.4);border-radius:6px;background:var(--surface);color:var(--cyan);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;padding:9px 16px;cursor:pointer}
+  .btn:hover:not(:disabled){border-color:var(--cyan)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{border-color:rgba(66,184,168,.55);color:var(--teal);font-weight:800}
+  .btn.small{font-size:12px;padding:6px 12px}
+  .state{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:var(--soft)}
+  .state.error{color:var(--red)}
+  .state.ok{color:var(--green)}
+  .state.warn{color:var(--amber)}
+  .hint{margin-top:10px;color:var(--faint);font-size:12px}
+  .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  /* 拖放區：label 包住隱藏的 file input，整塊可點也可丟。兩個檔都到齊之後收起來。 */
+  .drop{display:grid;place-items:center;min-height:min(40vh,300px);border:2px dashed var(--line);border-radius:10px;background:var(--surface);padding:24px;text-align:center;color:var(--soft);cursor:pointer;transition:border-color .15s,background-color .15s}
+  .drop:hover,.drop:focus-within{border-color:rgba(66,184,168,.6)}
+  .drop.hot{border-color:var(--teal);background:#16221f;color:var(--teal)}
+  .drop-title{display:block;font-size:clamp(18px,2.6vw,24px);font-weight:800;color:var(--ink)}
+  .drop-sub{display:block;max-width:600px;margin:8px auto 0;color:var(--faint);font-size:13px}
+  .drop.filled{min-height:0;padding:14px;margin-bottom:14px}
+  .drop.filled .drop-title{font-size:15px}
+  .drop.filled .drop-sub{display:none}
+  .slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .slot{border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:10px 12px;min-width:0}
+  .slot small{display:block;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--faint)}
+  .slot-name{display:block;margin-top:2px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .slot-meta{display:block;margin-top:2px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--soft)}
+  .slot.missing .slot-name{color:var(--faint)}
+  .slot.bad .slot-meta{color:var(--red)}
+  .album{margin-top:16px;display:grid;gap:2px}
+  .album-title{font-size:20px;font-weight:900;line-height:1.25}
+  .album-meta{color:var(--soft);font-size:13px}
+  .opts{margin-top:14px;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+  .picker{display:flex;align-items:center;gap:8px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+  .picker select{border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font-family:inherit;font-size:12px;padding:8px 10px;max-width:100%}
+  .picker select:focus-visible{outline:3px solid rgba(103,199,229,.75);outline-offset:2px}
+  .check{display:inline-flex;align-items:center;gap:8px;color:var(--soft);font-size:13px;cursor:pointer}
+  .check input{width:18px;height:18px;accent-color:var(--teal)}
+  .tracks{margin-top:14px;display:grid;gap:6px;list-style:none}
+  .track{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:4px 12px;align-items:center;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:9px 12px}
+  .track-no{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;color:var(--amber);font-weight:800}
+  .track-main{min-width:0}
+  .track-title{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .track-sub{display:block;font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .track-side{display:flex;align-items:center;gap:10px;justify-content:flex-end;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:var(--soft);white-space:nowrap}
+  .track-state.ok{color:var(--green)}
+  .track-state.run{color:var(--cyan)}
+  .dl{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(66,184,168,.5);border-radius:6px;color:var(--teal);text-decoration:none;padding:5px 10px;font-size:12px}
+  .dl:hover{border-color:var(--teal)}
+  .warnings{margin-top:12px;border-left:2px solid var(--amber);padding-left:12px;display:grid;gap:4px}
+  .warnings p{color:var(--soft);font-size:13px}
+  .progress{margin-top:14px;display:grid;gap:6px}
+  .bar{height:6px;border-radius:999px;background:var(--surface);overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:var(--teal);transition:width .2s linear}
+  .actions{margin-top:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .about{margin-top:26px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 16px}
+  .about summary{min-height:44px;display:flex;align-items:center;padding:12px 0;cursor:pointer;font-weight:700;font-size:14px;list-style:none}
+  .about summary::before{content:"▸";margin-right:8px;color:var(--amber);font-size:11px}
+  .about[open] summary::before{content:"▾"}
+  .about summary::-webkit-details-marker{display:none}
+  .about .lead{margin-top:0}
+  .about .notes{padding-bottom:16px}
+  .footnote{margin-top:24px;border-top:1px solid var(--line);padding-top:14px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+  @media (prefers-reduced-motion:reduce){
+    .bar i{transition:none}
+  }
+  @media (max-width:640px){
+    .shell{width:min(100% - 24px,1120px);padding-top:18px}
+    .hero{padding:16px}
+    .note b{min-width:0}
+    .back{min-height:44px;display:inline-flex;align-items:center}
+    /* 檔案 input 是 .sr-only，真正的命中區是包住它的拖放區；給它 44px 只是讓量測工具
+       不把那顆 1px 的隱藏元素當成觸控目標（同 /convert/ 的寫法）。 */
+    .btn,.picker,select,.dl,input[type=file]{min-height:44px}
+    .check{min-height:44px}
+    /* 真手機上 appearance:menulist 的 select 不吃 min-height（全站踩過），先 appearance:none
+       再用兩道 linear-gradient 畫箭頭。.picker select 是 (0,1,1)，單寫 select{} 蓋不過它的 padding。 */
+    select,.picker select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+    .topbar{gap:10px}
+    h1{font-size:clamp(22px,6vw,28px)}
+    .slots{grid-template-columns:minmax(0,1fr)}
+    .track{grid-template-columns:28px minmax(0,1fr);padding:8px 10px}
+    .track-side{grid-column:2;justify-content:flex-start}
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar" aria-label="整軌分割">
+    <div class="brand">
+      <img src="/assets/images/favicon.svg" alt="" width="34" height="34">
+      <div>
+        <div class="brand-kicker">BJKW PUBLIC CONSOLE</div>
+        <div class="brand-title">整軌分割</div>
+      </div>
+    </div>
+    <a class="back" href="/" aria-label="回到 BJKW Console">&larr; 回控制台 /</a>
+  </header>
+
+  <section class="hero">
+    <div class="eyebrow">CUE SPLITTER</div>
+    <h1>一個整軌 FLAC，切成一首一首</h1>
+    <p class="lead">把整張專輯的 FLAC（或 WAV）和它的 CUE 一起丟進來，依 CUE 的時間點切成單曲 FLAC，曲名、演出者、專輯一併寫進標籤。全部運算都在瀏覽器完成，檔案不會離開這台裝置。</p>
+  </section>
+
+  <section class="group" aria-label="分割">
+    <div class="panel">
+      <label class="drop" id="dropZone" for="fileInput">
+        <input type="file" id="fileInput" class="sr-only" multiple accept=".flac,.wav,.cue,audio/flac,audio/x-flac,audio/wav,audio/x-wav" aria-label="選擇整軌音檔與 CUE">
+        <span>
+          <span class="drop-title" id="dropTitle">把整軌音檔和 .cue 一起丟進來，或點這裡選檔</span>
+          <span class="drop-sub">FLAC 或 WAV，加上同一張的 .cue（可以一次選兩個檔）。FLAC 裡如果已經內嵌 CUE，只給音檔也可以。</span>
+        </span>
+      </label>
+
+      <div class="slots" aria-live="polite">
+        <div class="slot missing" id="audioSlot">
+          <small>整軌音檔</small>
+          <span class="slot-name" id="audioName">還沒選</span>
+          <span class="slot-meta" id="audioMeta">FLAC／WAV</span>
+        </div>
+        <div class="slot missing" id="cueSlot">
+          <small>分軌表</small>
+          <span class="slot-name" id="cueName">還沒選</span>
+          <span class="slot-meta" id="cueMeta">.cue，或 FLAC 內嵌的 CUESHEET</span>
+        </div>
+      </div>
+      <p class="state" id="loadState" style="margin-top:10px"></p>
+
+      <div id="planBox" hidden>
+        <div class="album">
+          <div class="album-title" id="albumTitle"></div>
+          <div class="album-meta" id="albumMeta"></div>
+        </div>
+
+        <div class="opts">
+          <label class="picker" for="encodingSelect" id="encodingPicker">CUE 編碼
+            <select id="encodingSelect" aria-label="CUE 檔的文字編碼">
+              <option value="auto" selected>自動判斷</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="big5">Big5（繁體）</option>
+              <option value="gbk">GBK（簡體）</option>
+              <option value="shift_jis">Shift_JIS（日文）</option>
+              <option value="utf-16le">UTF-16</option>
+            </select>
+          </label>
+          <label class="picker" for="patternSelect">檔名
+            <select id="patternSelect" aria-label="輸出檔名格式">
+              <option value="num-title" selected>01 - 曲名.flac</option>
+              <option value="num-dot-title">01. 曲名.flac</option>
+              <option value="num-artist-title">01 - 演出者 - 曲名.flac</option>
+            </select>
+          </label>
+          <label class="check" for="coverCheck"><input type="checkbox" id="coverCheck" checked> 封面圖一起帶到每一首</label>
+        </div>
+
+        <div class="warnings" id="warnings" hidden></div>
+        <ol class="tracks" id="trackList"></ol>
+
+        <div class="progress" id="progressBox" hidden>
+          <div class="bar" aria-hidden="true"><i id="progressBar"></i></div>
+          <span class="state" id="progressState"></span>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="startBtn" disabled>開始分割</button>
+          <button type="button" class="btn" id="cancelBtn" hidden>停止</button>
+          <button type="button" class="btn" id="zipBtn" hidden>全部下載（ZIP）</button>
+          <button type="button" class="btn" id="folderBtn" hidden>存到資料夾…</button>
+          <button type="button" class="btn small" id="resetBtn">清除，換別張</button>
+        </div>
+        <p class="state" id="runState" style="margin-top:10px"></p>
+      </div>
+    </div>
+  </section>
+
+  <details class="about" id="about">
+    <summary>這一頁怎麼運作、有什麼限制</summary>
+    <p class="lead">先讀音檔的檔頭與 CUE，列出每一首的起點與長度；按下開始後，在背景執行緒把整軌從頭解碼一次，每到一個切點就把前一首重新編成獨立的 FLAC。</p>
+    <div class="notes">
+      <p class="note privacy"><b>PRIVACY</b><span>檔案不會離開這台裝置。沒有上傳、沒有後端；這一頁對外唯一會抓的東西是它自己的程式，而且是從本站抓的。</span></p>
+      <p class="note"><b>LOSSLESS</b><span>聲音是逐樣本無損：每一首寫出後都會立刻解碼回來比對 MD5，對不上就停下來不交檔。FLAC 原檔的檔頭若記有 MD5，整條解碼結果也會跟它對一次，畫面會寫出對得上還是對不上。</span></p>
+      <p class="note"><b>SIZE</b><span>每一首都是重新編碼的，所以檔案大小會和原檔切出來的比例不同，通常比用最高壓縮率編的原檔大幾個百分比。聲音內容不受影響。</span></p>
+      <p class="note"><b>CUTS</b><span>每一首從自己的 INDEX 01 開始；軌間的間隙（下一首的 INDEX 00 到 INDEX 01）歸在前一首結尾。第一軌之前若還有音訊（隱藏的前導段），併進第一軌，不丟掉任何樣本——全部單曲首尾相接，就等於原本的整軌。</span></p>
+      <p class="note"><b>TAGS</b><span>曲名、演出者、專輯、年份、類型、ISRC 取自 CUE；原檔裡的其他整張標籤保留，只對整張成立的 ReplayGain 與內嵌 CUE 不帶過去。CUE 的編碼可以手動改，曲名是亂碼時先換編碼看看。</span></p>
+      <p class="note"><b>FORMAT</b><span>只收 FLAC 與整數 PCM 的 WAV，最高 24 位元。不支援 APE、WavPack、TAK、DSD——請先轉成 FLAC 或 WAV。每軌一個檔的 CUE 本來就分好了，不需要這一頁。</span></p>
+      <p class="note"><b>SPEED</b><span>一張 50 分鐘的 CD 整軌，桌機上大約一到兩分鐘；手機會慢上好幾倍，而且要有足夠的記憶體放下切好的檔案。處理中請不要關掉這個分頁。</span></p>
+    </div>
+  </details>
+
+  <p class="footnote">分割在瀏覽器內完成，沒有伺服器參與。切好的檔案請自己播放確認過再刪原檔。</p>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  /* ---------------------------------------------------------------- *
+   * 純函式區：不碰 DOM，掛在 SplitApp.helpers 供測試呼叫。
+   * 編解碼與 CUE 的邏輯在 /split/lib/*.mjs（node --test 直接 import）。
+   * ---------------------------------------------------------------- */
+
+  var LIB = "/split/lib/";
+  var WORKER_URL = "/split/worker.mjs";
+
+  function startsWith(bytes, text, offset) {
+    offset = offset || 0;
+    for (var i = 0; i < text.length; i++) {
+      if (bytes[offset + i] !== text.charCodeAt(i)) { return false; }
+    }
+    return true;
+  }
+
+  /* 看檔頭判斷，副檔名只在檔頭看不出來時（CUE 是純文字）才用。 */
+  function classifyFile(name, head) {
+    var lower = String(name || "").toLowerCase();
+    if (startsWith(head, "fLaC")) { return "flac"; }
+    if (startsWith(head, "ID3") && /\.flac$/.test(lower)) { return "flac"; }
+    if (startsWith(head, "RIFF") && startsWith(head, "WAVE", 8)) { return "wav"; }
+    if (startsWith(head, "RF64")) { return "wav"; }
+    if (startsWith(head, "MAC ")) { return "ape"; }
+    if (startsWith(head, "wvpk")) { return "wavpack"; }
+    if (startsWith(head, "tBaK")) { return "tak"; }
+    if (/\.cue$/.test(lower)) { return "cue"; }
+    if (/\.ape$/.test(lower)) { return "ape"; }
+    return "unknown";
+  }
+
+  var UNSUPPORTED = {
+    ape: "APE（Monkey's Audio）不支援，請先轉成 FLAC 或 WAV",
+    wavpack: "WavPack 不支援，請先轉成 FLAC 或 WAV",
+    tak: "TAK 不支援，請先轉成 FLAC 或 WAV",
+    unknown: "看不出這是什麼檔，這一頁只收 FLAC、WAV 與 .cue"
+  };
+
+  function formatDuration(samples, rate) {
+    if (!rate || samples === null || samples === undefined) { return "—"; }
+    var total = Math.round(samples / rate);
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    var mm = h ? String(m).padStart(2, "0") : String(m);
+    return (h ? h + ":" : "") + mm + ":" + String(s).padStart(2, "0");
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) { return n + " B"; }
+    if (n < 1024 * 1024) { return (n / 1024).toFixed(1) + " KB"; }
+    if (n < 1024 * 1024 * 1024) { return (n / 1024 / 1024).toFixed(1) + " MB"; }
+    return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
+  }
+
+  function describeFormat(fmt, kind) {
+    var khz = fmt.sampleRate % 1000 === 0 ? String(fmt.sampleRate / 1000) : (fmt.sampleRate / 1000).toFixed(1);
+    var ch = fmt.channels === 1 ? "單聲道" : fmt.channels === 2 ? "立體聲" : fmt.channels + " 聲道";
+    return String(kind).toUpperCase() + " · " + khz + " kHz · " + fmt.bps + " bit · " + ch;
+  }
+
+  var ENCODING_LABELS = {
+    "utf-8": "UTF-8", big5: "Big5", gbk: "GBK", shift_jis: "Shift_JIS",
+    "utf-16le": "UTF-16", "utf-16be": "UTF-16"
+  };
+
+  function encodingLabel(enc) {
+    return ENCODING_LABELS[enc] || enc;
+  }
+
+  /* 整軌的原始 MD5 比對結果 → 畫面上的一句話。 */
+  function sourceMd5Message(result) {
+    if (result === "match") { return { text: "原始檔的解碼結果與檔頭記錄的 MD5 一致。", tone: "ok" }; }
+    if (result === "mismatch") { return { text: "注意：原始檔的解碼結果與它檔頭記錄的 MD5 不一致，原檔本身可能已經損毀，切出來的檔案也會帶著同樣的錯。", tone: "error" }; }
+    if (result === "absent") { return { text: "原始檔沒有記錄 MD5，無法對原檔做整體核對；每一首仍已各自解碼比對過。", tone: "warn" }; }
+    return { text: "WAV 沒有內建指紋可比；每一首都已解碼比對過。", tone: "ok" };
+  }
+
+  var helpers = {
+    classifyFile: classifyFile,
+    formatDuration: formatDuration,
+    formatBytes: formatBytes,
+    describeFormat: describeFormat,
+    encodingLabel: encodingLabel,
+    sourceMd5Message: sourceMd5Message
+  };
+
+  /* ---------------------------------------------------------------- *
+   * 畫面
+   * ---------------------------------------------------------------- */
+
+  function init() {
+    var $ = function (id) { return document.getElementById(id); };
+    var fileInput = $("fileInput"), dropZone = $("dropZone"), dropTitle = $("dropTitle");
+    var audioSlot = $("audioSlot"), audioName = $("audioName"), audioMeta = $("audioMeta");
+    var cueSlot = $("cueSlot"), cueName = $("cueName"), cueMeta = $("cueMeta");
+    var loadState = $("loadState"), planBox = $("planBox");
+    var albumTitle = $("albumTitle"), albumMeta = $("albumMeta");
+    var encodingSelect = $("encodingSelect"), encodingPicker = $("encodingPicker");
+    var patternSelect = $("patternSelect"), coverCheck = $("coverCheck");
+    var warningsBox = $("warnings"), trackList = $("trackList");
+    var progressBox = $("progressBox"), progressBar = $("progressBar"), progressState = $("progressState");
+    var startBtn = $("startBtn"), cancelBtn = $("cancelBtn"), zipBtn = $("zipBtn"), folderBtn = $("folderBtn"), resetBtn = $("resetBtn");
+    var runState = $("runState");
+
+    var libs = null;
+    var audio = null;      /* { file, kind, meta|wav, fmt } */
+    var cueInput = null;   /* { file, bytes } */
+    var plan = null;       /* { album, tracks, names, comments, leadInSamples, source, encoding, warnings } */
+    var results = [];
+    var worker = null;
+    var busy = false;
+    var urls = [];
+
+    function setState(el, text, tone) {
+      el.textContent = text || "";
+      el.className = "state" + (tone ? " " + tone : "");
+    }
+
+    function loadLibs() {
+      if (!libs) {
+        libs = Promise.all([
+          import(LIB + "cue.mjs"), import(LIB + "flac.mjs"), import(LIB + "wav.mjs"), import(LIB + "zip.mjs")
+        ]).then(function (m) { return { cue: m[0], flac: m[1], wav: m[2], zip: m[3] }; });
+      }
+      return libs;
+    }
+
+    function readRange(file) {
+      return function (offset, length) {
+        return file.slice(offset, offset + length).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+      };
+    }
+
+    function revokeUrls() {
+      urls.forEach(function (u) { URL.revokeObjectURL(u); });
+      urls = [];
+    }
+
+    function clearResults() {
+      revokeUrls();
+      results = [];
+      zipBtn.hidden = true;
+      folderBtn.hidden = true;
+      progressBox.hidden = true;
+      setState(runState, "");
+    }
+
+    function resetAll() {
+      if (worker) { worker.terminate(); worker = null; }
+      busy = false;
+      audio = null;
+      cueInput = null;
+      plan = null;
+      clearResults();
+      fileInput.value = "";
+      planBox.hidden = true;
+      dropZone.classList.remove("filled");
+      dropTitle.textContent = "把整軌音檔和 .cue 一起丟進來，或點這裡選檔";
+      setSlot(audioSlot, audioName, audioMeta, null, "FLAC／WAV");
+      setSlot(cueSlot, cueName, cueMeta, null, ".cue，或 FLAC 內嵌的 CUESHEET");
+      setState(loadState, "");
+      cancelBtn.hidden = true;
+      startBtn.disabled = true;
+    }
+
+    function setSlot(slot, nameEl, metaEl, name, meta, bad) {
+      slot.classList.toggle("missing", !name);
+      slot.classList.toggle("bad", !!bad);
+      nameEl.textContent = name || "還沒選";
+      metaEl.textContent = meta || "";
+    }
+
+    async function addFiles(fileList) {
+      if (busy) { return; }
+      var files = Array.prototype.slice.call(fileList || []);
+      if (!files.length) { return; }
+      clearResults();
+      setState(loadState, "讀取中…");
+      var problems = [];
+      try {
+        var lib = await loadLibs();
+        for (var i = 0; i < files.length; i++) {
+          var f = files[i];
+          var head = new Uint8Array(await f.slice(0, 16).arrayBuffer());
+          var kind = classifyFile(f.name, head);
+          if (kind === "cue") {
+            cueInput = { file: f, bytes: new Uint8Array(await f.arrayBuffer()) };
+          } else if (kind === "flac") {
+            var meta = await lib.flac.readFlacMetadata(readRange(f), f.size);
+            var si = meta.streamInfo;
+            if (si.bps > lib.flac.MAX_SUPPORTED_BPS) { throw new Error("不支援 " + si.bps + " 位元的 FLAC"); }
+            audio = { file: f, kind: "flac", meta: meta, fmt: { sampleRate: si.sampleRate, channels: si.channels, bps: si.bps, totalSamples: si.totalSamples } };
+          } else if (kind === "wav") {
+            var wav = await lib.wav.readWavInfo(readRange(f), f.size);
+            audio = { file: f, kind: "wav", wav: wav, fmt: { sampleRate: wav.sampleRate, channels: wav.channels, bps: wav.bps, totalSamples: wav.totalSamples } };
+          } else {
+            problems.push(f.name + "：" + UNSUPPORTED[kind]);
+          }
+        }
+      } catch (err) {
+        problems.push(err && err.message ? err.message : String(err));
+      }
+      if (audio) {
+        setSlot(audioSlot, audioName, audioMeta, audio.file.name,
+          describeFormat(audio.fmt, audio.kind) + " · " + formatDuration(audio.fmt.totalSamples, audio.fmt.sampleRate) + " · " + formatBytes(audio.file.size));
+      }
+      if (cueInput) {
+        setSlot(cueSlot, cueName, cueMeta, cueInput.file.name, "外部 .cue");
+      }
+      setState(loadState, problems.join("；"), problems.length ? "error" : "");
+      rebuildPlan();
+    }
+
+    function embeddedCueText() {
+      if (!audio || audio.kind !== "flac" || !audio.meta.vorbis) { return null; }
+      var hit = audio.meta.vorbis.comments.find(function (c) { return c[0] === "CUESHEET"; });
+      return hit ? hit[1] : null;
+    }
+
+    async function rebuildPlan() {
+      plan = null;
+      startBtn.disabled = true;
+      if (!audio) { planBox.hidden = true; return; }
+      var lib = await loadLibs();
+      var album = {}, list, source, encoding = null, warnings = [];
+      try {
+        var embedded = embeddedCueText();
+        if (cueInput) {
+          var dec = lib.cue.decodeCueBytes(cueInput.bytes, encodingSelect.value);
+          encoding = dec.encoding;
+          if (!lib.cue.looksLikeCue(dec.text)) { throw new Error("這個 .cue 裡找不到 TRACK／INDEX，可能不是分軌表"); }
+          album = lib.cue.parseCue(dec.text);
+          list = lib.cue.trackListFromCue(album, audio.fmt.sampleRate);
+          source = "file";
+        } else if (embedded) {
+          album = lib.cue.parseCue(embedded);
+          list = lib.cue.trackListFromCue(album, audio.fmt.sampleRate);
+          source = "vorbis";
+        } else if (audio.kind === "flac" && audio.meta.cueSheet) {
+          list = lib.cue.trackListFromCueSheetBlock(audio.meta.cueSheet);
+          source = "block";
+        } else {
+          planBox.hidden = true;
+          setSlot(cueSlot, cueName, cueMeta, null, "這個音檔沒有內嵌 CUE，請把 .cue 一起丟進來");
+          return;
+        }
+        var planned = lib.cue.planTracks(list, audio.fmt.totalSamples);
+        var sourceComments = audio.kind === "flac" && audio.meta.vorbis ? audio.meta.vorbis.comments : [];
+        var total = planned.tracks.length;
+        var comments = planned.tracks.map(function (t) {
+          return lib.cue.buildTrackComments({ album: album, track: t, trackTotal: total, sourceComments: sourceComments });
+        });
+        if (planned.leadInSamples > 0) {
+          warnings.push("第一軌之前有 " + formatDuration(planned.leadInSamples, audio.fmt.sampleRate) + " 的前導音訊，已併進第一首。");
+        }
+        var cueFile = album.files && album.files[0] ? album.files[0].name : "";
+        if (cueFile && cueFile.toLowerCase() !== audio.file.name.toLowerCase()) {
+          warnings.push("CUE 寫的音檔是「" + cueFile + "」，你給的是「" + audio.file.name + "」。只要是同一張的整軌就沒關係，請確認曲目長度對得上。");
+        }
+        (album.warnings || []).forEach(function (w) { warnings.push(w); });
+        plan = { album: album, tracks: planned.tracks, comments: comments, source: source, encoding: encoding, warnings: warnings };
+        renderNames();
+      } catch (err) {
+        planBox.hidden = true;
+        setState(loadState, err && err.message ? err.message : String(err), "error");
+        return;
+      }
+      var sourceLabel = source === "file" ? "外部 .cue · 編碼 " + encodingLabel(encoding) + (encodingSelect.value === "auto" ? "（自動判斷）" : "")
+        : source === "vorbis" ? "FLAC 內嵌的 CUE 文字" : "FLAC 內嵌的 CUESHEET 區塊（沒有曲名）";
+      setSlot(cueSlot, cueName, cueMeta, cueInput ? cueInput.file.name : audio.file.name, sourceLabel + " · " + plan.tracks.length + " 首");
+      encodingPicker.hidden = source !== "file";
+      renderPlan();
+      dropZone.classList.add("filled");
+      dropTitle.textContent = "換檔：丟新的音檔或 .cue 進來，或點這裡";
+      planBox.hidden = false;
+      startBtn.disabled = false;
+    }
+
+    function commentOf(i, key) {
+      var hit = plan.comments[i].find(function (c) { return c[0] === key; });
+      return hit ? hit[1] : "";
+    }
+
+    function renderNames() {
+      if (!plan || !libs) { return; }
+      libs.then(function (l) {
+        var total = plan.tracks.length;
+        var raw = plan.tracks.map(function (t, i) {
+          return l.cue.trackFileName(patternSelect.value, { number: t.number, title: commentOf(i, "TITLE"), artist: commentOf(i, "ARTIST") }, total);
+        });
+        plan.names = l.cue.uniqueNames(raw);
+        results.forEach(function (r, i) { if (r) { r.name = plan.names[i]; } });
+        renderPlan();
+      });
+    }
+
+    function renderPlan() {
+      if (!plan) { return; }
+      var album = plan.album || {};
+      var c0 = plan.comments[0] || [];
+      var pick = function (key) { var h = c0.find(function (c) { return c[0] === key; }); return h ? h[1] : ""; };
+      albumTitle.textContent = pick("ALBUM") || audio.file.name;
+      var bits = [pick("ALBUMARTIST") || pick("ARTIST"), pick("DATE"), pick("GENRE"), plan.tracks.length + " 首", formatDuration(audio.fmt.totalSamples, audio.fmt.sampleRate)];
+      albumMeta.textContent = bits.filter(Boolean).join(" · ");
+      warningsBox.innerHTML = "";
+      plan.warnings.forEach(function (w) {
+        var p = document.createElement("p");
+        p.textContent = w;
+        warningsBox.appendChild(p);
+      });
+      warningsBox.hidden = !plan.warnings.length;
+      trackList.innerHTML = "";
+      var rate = audio.fmt.sampleRate;
+      plan.tracks.forEach(function (t, i) {
+        var li = document.createElement("li");
+        li.className = "track";
+        var no = document.createElement("span");
+        no.className = "track-no";
+        no.textContent = String(t.number).padStart(2, "0");
+        var main = document.createElement("span");
+        main.className = "track-main";
+        var title = document.createElement("span");
+        title.className = "track-title";
+        title.textContent = commentOf(i, "TITLE");
+        var sub = document.createElement("span");
+        sub.className = "track-sub";
+        sub.textContent = [commentOf(i, "ARTIST"), plan.names ? plan.names[i] : ""].filter(Boolean).join(" · ");
+        main.appendChild(title);
+        main.appendChild(sub);
+        var side = document.createElement("span");
+        side.className = "track-side";
+        var len = t.end === null ? null : t.end - t.start;
+        var dur = document.createElement("span");
+        dur.textContent = formatDuration(t.start, rate) + " 起 · " + formatDuration(len, rate);
+        side.appendChild(dur);
+        var st = document.createElement("span");
+        st.className = "track-state";
+        st.id = "trackState" + i;
+        side.appendChild(st);
+        var r = results[i];
+        if (r) {
+          st.className = "track-state ok";
+          st.textContent = "✓ " + formatBytes(r.size);
+          var a = document.createElement("a");
+          a.className = "dl";
+          a.href = r.url;
+          a.download = r.name;
+          a.textContent = "下載";
+          a.setAttribute("aria-label", "下載 " + r.name);
+          side.appendChild(a);
+        }
+        li.appendChild(no);
+        li.appendChild(main);
+        li.appendChild(side);
+        trackList.appendChild(li);
+      });
+    }
+
+    function setBusy(on) {
+      busy = on;
+      startBtn.disabled = on || !plan;
+      cancelBtn.hidden = !on;
+      encodingSelect.disabled = on;
+      patternSelect.disabled = on;
+      coverCheck.disabled = on;
+      resetBtn.disabled = on;
+      fileInput.disabled = on;
+    }
+
+    function start() {
+      if (!plan || busy) { return; }
+      clearResults();
+      renderPlan();
+      setBusy(true);
+      progressBox.hidden = false;
+      progressBar.style.width = "0%";
+      setState(progressState, "準備中…");
+      var started = Date.now();
+      var total = plan.tracks.length;
+      var payload = plan.tracks.map(function (t, i) {
+        return { start: t.start, end: t.end, comments: plan.comments[i] };
+      });
+      try {
+        worker = new Worker(WORKER_URL, { type: "module" });
+      } catch (err) {
+        setBusy(false);
+        setState(runState, "這個瀏覽器開不了背景執行緒（module worker），請換新版的 Chrome、Edge、Safari 或 Firefox。", "error");
+        return;
+      }
+      worker.onmessage = function (event) {
+        var msg = event.data;
+        if (msg.type === "progress") {
+          var pct = msg.total ? Math.min(100, (msg.done / msg.total) * 100) : 0;
+          progressBar.style.width = pct.toFixed(1) + "%";
+          var secs = Math.round((Date.now() - started) / 1000);
+          setState(progressState, "解碼、切割、重新編碼 " + pct.toFixed(0) + "% · 已完成 " + results.filter(Boolean).length + "／" + total + " 首 · " + secs + " 秒");
+          var cur = document.getElementById("trackState" + results.filter(Boolean).length);
+          if (cur && !cur.textContent) { cur.className = "track-state run"; cur.textContent = "處理中"; }
+        } else if (msg.type === "track") {
+          var url = URL.createObjectURL(msg.blob);
+          urls.push(url);
+          results[msg.index] = { blob: msg.blob, url: url, name: plan.names[msg.index], size: msg.size, crc32: msg.crc32, verified: msg.verified };
+          renderPlan();
+        } else if (msg.type === "done") {
+          worker.terminate();
+          worker = null;
+          setBusy(false);
+          progressBar.style.width = "100%";
+          var secsDone = Math.round(msg.ms / 1000);
+          setState(progressState, "完成：" + total + " 首，用了 " + secsDone + " 秒。每一首都已解碼回來比對 MD5。", "ok");
+          var md5 = sourceMd5Message(msg.sourceMd5);
+          setState(runState, md5.text, md5.tone === "ok" ? "ok" : md5.tone);
+          zipBtn.hidden = false;
+          folderBtn.hidden = typeof window.showDirectoryPicker !== "function";
+        } else if (msg.type === "error") {
+          worker.terminate();
+          worker = null;
+          setBusy(false);
+          setState(progressState, "失敗：" + msg.message, "error");
+        }
+      };
+      worker.onerror = function (event) {
+        if (worker) { worker.terminate(); worker = null; }
+        setBusy(false);
+        setState(progressState, "背景執行緒出錯：" + (event.message || "無法載入分割程式"), "error");
+      };
+      worker.postMessage({ file: audio.file, kind: audio.kind, plan: payload, keepPictures: coverCheck.checked, verify: true });
+    }
+
+    function cancel() {
+      if (worker) { worker.terminate(); worker = null; }
+      setBusy(false);
+      setState(progressState, "已停止。已經完成的幾首仍可下載。", "warn");
+      if (results.filter(Boolean).length) { zipBtn.hidden = false; }
+    }
+
+    /* 同步 revoke 會安靜地取消剛觸發的下載（全站踩過），延遲一秒再收。 */
+    function triggerDownload(blob, name) {
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    async function downloadZip() {
+      var done = results.filter(Boolean);
+      if (!done.length) { return; }
+      try {
+        var lib = await loadLibs();
+        var parts = lib.zip.buildZip(done.map(function (r) {
+          return { name: r.name, size: r.size, crc32: r.crc32, data: r.blob };
+        }));
+        var c0 = plan.comments[0] || [];
+        var pick = function (key) { var h = c0.find(function (c) { return c[0] === key; }); return h ? h[1] : ""; };
+        var base = [pick("ALBUMARTIST") || pick("ARTIST"), pick("ALBUM")].filter(Boolean).join(" - ") || "tracks";
+        var zipName = lib.cue.sanitizeFileName(base) + ".zip";
+        triggerDownload(new Blob(parts, { type: "application/zip" }), zipName);
+        setState(runState, "已送出下載：" + zipName, "ok");
+      } catch (err) {
+        setState(runState, "打包失敗：" + (err && err.message ? err.message : String(err)), "error");
+      }
+    }
+
+    async function saveToFolder() {
+      var done = results.filter(Boolean);
+      if (!done.length || typeof window.showDirectoryPicker !== "function") { return; }
+      var dir;
+      try {
+        dir = await window.showDirectoryPicker({ mode: "readwrite" });
+      } catch (err) {
+        return;
+      }
+      try {
+        for (var i = 0; i < done.length; i++) {
+          var handle = await dir.getFileHandle(done[i].name, { create: true });
+          var writable = await handle.createWritable();
+          await writable.write(done[i].blob);
+          await writable.close();
+          setState(runState, "寫入中 " + (i + 1) + "／" + done.length + "：" + done[i].name);
+        }
+        setState(runState, "已存進「" + dir.name + "」：" + done.length + " 首。", "ok");
+      } catch (err) {
+        setState(runState, "存檔失敗：" + (err && err.message ? err.message : String(err)), "error");
+      }
+    }
+
+    fileInput.addEventListener("change", function () { addFiles(fileInput.files); });
+    /* 換編碼會改到曲名標籤——已經切好的檔案裡寫的是舊的，作廢重切。
+       換檔名格式只改名字，已切好的檔案照用、跟著改名。 */
+    encodingSelect.addEventListener("change", function () { clearResults(); rebuildPlan(); });
+    patternSelect.addEventListener("change", function () { if (plan) { renderNames(); } });
+    startBtn.addEventListener("click", start);
+    cancelBtn.addEventListener("click", cancel);
+    zipBtn.addEventListener("click", downloadZip);
+    folderBtn.addEventListener("click", saveToFolder);
+    resetBtn.addEventListener("click", resetAll);
+
+    /* 拖放綁在整個 document：丟到頁面任何地方都算。 */
+    var dragDepth = 0;
+    document.addEventListener("dragenter", function (event) {
+      event.preventDefault();
+      dragDepth += 1;
+      dropZone.classList.add("hot");
+    });
+    document.addEventListener("dragover", function (event) { event.preventDefault(); });
+    document.addEventListener("dragleave", function () {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) { dropZone.classList.remove("hot"); }
+    });
+    document.addEventListener("drop", function (event) {
+      event.preventDefault();
+      dragDepth = 0;
+      dropZone.classList.remove("hot");
+      if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+        addFiles(event.dataTransfer.files);
+      }
+    });
+
+    window.addEventListener("beforeunload", function (event) {
+      if (busy) { event.preventDefault(); event.returnValue = ""; }
+    });
+  }
+
+  window.SplitApp = { helpers: helpers, init: init };
+
+  if (!window.__SPLIT_SKIP_AUTO_INIT__) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
+  }
+})();
+</script>
+</body>
+</html>
