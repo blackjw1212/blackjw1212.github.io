@@ -206,6 +206,7 @@
             </select>
           </label>
           <label class="check" for="coverCheck"><input type="checkbox" id="coverCheck" checked> 封面圖一起帶到每一首</label>
+          <label class="check" for="dropCommentCheck"><input type="checkbox" id="dropCommentCheck"> 清掉備註（COMMENT）</label>
         </div>
 
         <div class="warnings" id="warnings" hidden></div>
@@ -236,7 +237,7 @@
       <p class="note"><b>LOSSLESS</b><span>聲音是逐樣本無損：每一首寫出後都會立刻解碼回來比對 MD5，對不上就停下來不交檔。FLAC 原檔的檔頭若記有 MD5，整條解碼結果也會跟它對一次，畫面會寫出對得上還是對不上。</span></p>
       <p class="note"><b>SIZE</b><span>每一首都是重新編碼的，所以檔案大小會和原檔切出來的比例不同，通常比用最高壓縮率編的原檔大幾個百分比。聲音內容不受影響。</span></p>
       <p class="note"><b>CUTS</b><span>每一首從自己的 INDEX 01 開始；軌間的間隙（下一首的 INDEX 00 到 INDEX 01）歸在前一首結尾。第一軌之前若還有音訊（隱藏的前導段），併進第一軌，不丟掉任何樣本——全部單曲首尾相接，就等於原本的整軌。</span></p>
-      <p class="note"><b>TAGS</b><span>曲名、演出者、專輯、年份、類型、ISRC 取自 CUE；原檔裡的其他整張標籤保留，只對整張成立的 ReplayGain 與內嵌 CUE 不帶過去。CUE 的編碼可以手動改，曲名是亂碼時先換編碼看看。</span></p>
+      <p class="note"><b>TAGS</b><span>曲名、演出者、專輯、年份、類型、ISRC 取自 CUE；原檔裡的其他整張標籤保留，只對整張成立的 ReplayGain 與內嵌 CUE 不帶過去。整軌常被壓片的人塞進「XX 收藏」之類的備註，勾「清掉備註」就不會寫進任何一首。CUE 的編碼可以手動改，曲名是亂碼時先換編碼看看。</span></p>
       <p class="note"><b>FORMAT</b><span>只收 FLAC 與整數 PCM 的 WAV，最高 24 位元。不支援 APE、WavPack、TAK、DSD——請先轉成 FLAC 或 WAV。每軌一個檔的 CUE 本來就分好了，不需要這一頁。</span></p>
       <p class="note"><b>SPEED</b><span>一張 50 分鐘的 CD 整軌，桌機上大約一到兩分鐘；手機會慢上好幾倍，而且要有足夠的記憶體放下切好的檔案。處理中請不要關掉這個分頁。</span></p>
     </div>
@@ -326,7 +327,16 @@
     return { text: "WAV 沒有內建指紋可比；每一首都已解碼比對過。", tone: "ok" };
   }
 
+  /* 拿掉指定的標籤（鍵名不分大小寫）。用在「清掉備註」：COMMENT 不論來自 CUE 的 REM COMMENT
+     還是原檔的標籤，都在送進背景執行緒之前拿掉。 */
+  function withoutTags(comments, keys) {
+    var drop = {};
+    keys.forEach(function (k) { drop[String(k).toUpperCase()] = true; });
+    return comments.filter(function (c) { return !drop[String(c[0]).toUpperCase()]; });
+  }
+
   var helpers = {
+    withoutTags: withoutTags,
     classifyFile: classifyFile,
     formatDuration: formatDuration,
     formatBytes: formatBytes,
@@ -347,7 +357,7 @@
     var loadState = $("loadState"), planBox = $("planBox");
     var albumTitle = $("albumTitle"), albumMeta = $("albumMeta");
     var encodingSelect = $("encodingSelect"), encodingPicker = $("encodingPicker");
-    var patternSelect = $("patternSelect"), coverCheck = $("coverCheck");
+    var patternSelect = $("patternSelect"), coverCheck = $("coverCheck"), dropCommentCheck = $("dropCommentCheck");
     var warningsBox = $("warnings"), trackList = $("trackList");
     var progressBox = $("progressBox"), progressBar = $("progressBar"), progressState = $("progressState");
     var startBtn = $("startBtn"), cancelBtn = $("cancelBtn"), zipBtn = $("zipBtn"), folderBtn = $("folderBtn"), resetBtn = $("resetBtn");
@@ -614,6 +624,7 @@
       encodingSelect.disabled = on;
       patternSelect.disabled = on;
       coverCheck.disabled = on;
+      dropCommentCheck.disabled = on;
       resetBtn.disabled = on;
       fileInput.disabled = on;
     }
@@ -628,8 +639,9 @@
       setState(progressState, "準備中…");
       var started = Date.now();
       var total = plan.tracks.length;
+      var dropComment = dropCommentCheck.checked;
       var payload = plan.tracks.map(function (t, i) {
-        return { start: t.start, end: t.end, comments: plan.comments[i] };
+        return { start: t.start, end: t.end, comments: dropComment ? withoutTags(plan.comments[i], ["COMMENT"]) : plan.comments[i] };
       });
       try {
         worker = new Worker(WORKER_URL, { type: "module" });
@@ -744,6 +756,8 @@
        換檔名格式只改名字，已切好的檔案照用、跟著改名。 */
     encodingSelect.addEventListener("change", function () { clearResults(); rebuildPlan(); });
     patternSelect.addEventListener("change", function () { if (plan) { renderNames(); } });
+    /* 備註已經寫進切好的檔案裡，改了選項就作廢重切。 */
+    dropCommentCheck.addEventListener("change", function () { if (results.length) { clearResults(); renderPlan(); } });
     startBtn.addEventListener("click", start);
     cancelBtn.addEventListener("click", cancel);
     zipBtn.addEventListener("click", downloadZip);
