@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-22T03:19:10.146Z",
-  "eodUpdatedAt": "2026-12-21T10:57:46.915Z",
+  "updatedAt": "2026-12-22T04:49:15.307Z",
+  "eodUpdatedAt": "2026-12-22T04:49:15.307Z",
   "eodTradingDate": "2026-12-21",
   "holdings": [
     "2330",
@@ -196,14 +196,5 @@
     "updatedAt": "2026-12-18T22:00:00.000Z",
     "source": "FRED DGS10 CSV"
   },
-  "errors": [
-    {
-      "source": "TPEX OpenAPI daily close quotes",
-      "message": "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes returned HTTP 525"
-    },
-    {
-      "source": "feed-preservation",
-      "message": "kept 1 eod row(s), 0 valuation entr(ies) from previous feed due to upstream gaps"
-    }
-  ]
+  "errors": []
 }
