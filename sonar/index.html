@@ -220,6 +220,8 @@
         <li>深度是照你填的刻度、用畫面比例換算的，前提是魚探量程固定。量程一變，數字就錯。</li>
         <li>魚探本身就有 Fish ID：Eagle 可以設定在畫面出現魚 ID 符號時嗶一聲（操作手冊第 53 頁）。兩者可以一起開；這頁多出來的是用語音說出深度、可以接藍牙耳機，以及淺水提醒。</li>
         <li>海底是「最深那一段連續的強回波」。貼底的魚會被當成海底的一部分，不會報。長時間停在同一深度的強回波（刻度字、水面雜訊）會被當成背景壓掉，停在船下不動的魚群報過一次之後不會再一直報。</li>
+        <li>水淺底硬時，魚探會在兩倍深度多畫一條比較弱的假海底（二次回波）。頁面會取上面那條真的，前提是「最淺處的刻度」填 0。</li>
+        <li>連續 10 秒看不到魚探螢幕、或相機畫面停住時，會用語音講一次。沒聽到任何聲音不代表水裡沒有東西，請偶爾看一眼手機還在不在監看。</li>
         <li>陽光直射螢幕、手機裝在防水袋裡、鏡頭起霧，都會讓顏色失真。畫面太亮或太暗時頁面會提示。</li>
         <li>划船時請看前方。這頁的用意是讓你不用一直低頭看螢幕，不是叫你盯手機。</li>
       </ul>
@@ -305,6 +307,10 @@
 
   function alertPhrase(depth, unit) {
     return formatDepth(depth) + " " + unitWord(unit) + "有回波";
+  }
+
+  function alertPhraseMany(depths, unit) {
+    return depths.map(formatDepth).join("、") + " " + unitWord(unit) + "有回波";
   }
 
   function shallowPhrase(depth, unit) {
@@ -454,12 +460,14 @@
             var sides = [rowSupport(y0, x0, x1), rowSupport(y1, x0, x1), colSupport(x0, y0, y1), colSupport(x1, y0, y1)];
             var weakest = Math.min.apply(null, sides);
             if (weakest < 0.3) continue;
-            var fr = frameCheck(x0, y0, x1, y1);
-            if (fr.dark < 2 || fr.outline >= 2) continue;
-            if (insideDetail(x0 + 2, y0 + 2, x1 - 2, y1 - 2) < 0.04) continue;
             // 最弱的那一邊權重最重：內部的線（海底帶、選單分隔）常常三邊很強、第四邊是借來的。
             var support = (sides[0] + sides[1] + sides[2] + sides[3]) / 4 * weakest;
             var area = ((x1 - x0) * (y1 - y0)) / (gw * gh);
+            // 分數上限（暗框四邊全中）都贏不了目前最好的，就不必做下面那兩個貴的檢查。
+            if (best && support * support * Math.sqrt(area) <= best.score) continue;
+            if (insideDetail(x0 + 2, y0 + 2, x1 - 2, y1 - 2) < 0.04) continue;
+            var fr = frameCheck(x0, y0, x1, y1);
+            if (fr.dark < 2 || fr.outline >= 2) continue;
             // 被暗框圍住的邊越多越像螢幕；只當加權、不當門檻（側掃截圖只有兩邊）。
             var score = support * support * Math.sqrt(area) * (0.5 + fr.dark / 8);
             if (!best || score > best.score) best = { score: score, x0: x0, y0: y0, x1: x1, y1: y1 };
@@ -598,8 +606,8 @@
     };
   }
 
-  function detectDepthDir(img) {
-    var s = depthDirScores(img);
+  function detectDepthDir(img, scores) {
+    var s = scores || depthDirScores(img);
     if (Math.max(s.strengthV, s.strengthH) < 0.3) return null;
     // 預設是直的（魚探原生方向）：橫的要明顯比較強才換。
     var vertical = s.strengthV >= s.strengthH - 0.1;
@@ -675,7 +683,7 @@
   function locateNewest(cur, prev) {
     if (!cur || !prev || cur.length !== prev.length) return null;
     var W = cur.length;
-    var maxShift = Math.max(2, Math.round(W * 0.15));
+    var maxShift = Math.max(2, Math.round(W * 0.35));
     var e0 = new Array(W);
     for (var x0 = 0; x0 < W; x0++) e0[x0] = featureDist(cur[x0], prev[x0]);
     var bestS = 0, bestCount = 0;
@@ -732,6 +740,18 @@
     return v.shift > 0 ? "left" : "right";
   }
 
+  // 第一次定方向：最近七票有四票相同。定了之後要換就難得多：十二票裡要有十票都說是同一個
+  // 別的方向（約三秒）。手機相對魚探的擺法不會自己變，會變的是晃動造成的假捲動。
+  function voteDir(current, votes) {
+    var pool = current ? votes.slice(-12) : votes.slice(-7);
+    var counts = {};
+    pool.forEach(function (x) { counts[x] = (counts[x] || 0) + 1; });
+    var top = null;
+    Object.keys(counts).forEach(function (x) { if (!top || counts[x] > counts[top]) top = x; });
+    if (!top || top === current) return current;
+    return counts[top] >= (current ? 10 : 4) ? top : current;
+  }
+
   // 把相機裡的螢幕區域轉成標準方向（深度往下、最新資料在右）。
   function canonicalize(img, dir) {
     var W = img.width, H = img.height;
@@ -768,12 +788,76 @@
     return DIRS[(i < 0 ? 0 : i + 1) % 4];
   }
 
-  // 背景色：上半部（略過水面帶）的逐通道中位數。上半部多半是乾淨的水層。
+  function colorDist(a, b) {
+    var r = a[0] - b[0], g = a[1] - b[1], bl = a[2] - b[2];
+    return Math.sqrt(r * r + g * g + bl * bl);
+  }
+
+  function pixelDist(d, i, c) {
+    var r = d[i] - c[0], g = d[i + 1] - c[1], b = d[i + 2] - c[2];
+    return Math.sqrt(r * r + g * g + b * b);
+  }
+
+  // 背景色（水的顏色）：上半部（略過水面帶）的逐通道中位數，上半部多半是乾淨的水層。
+  // 水很淺時不成立：海底佔掉上半部的大半，中位數變成海底的顏色，水和海底整個對調
+  // （合成畫面海底在 20〜25% 時全錯，而淺水正是最需要判對的時候）。所以另外看水面帶正下方
+  // 有沒有一段平滑、跟那個中位數差很多的顏色；而且那個中位數要比它粗糙或偏暖
+  // （海底回波的特徵）才改用它——水面雜訊也是暖的、粗的，不會被誤認成水。
   function estimateBackground(img, surfaceFrac) {
-    var h = img.height;
+    var w = img.width, h = img.height;
     var y0 = Math.min(h - 1, Math.floor(h * (surfaceFrac || 0)));
     var y1 = Math.max(y0 + 1, Math.floor(h * 0.5));
-    return bandMedian(img, 0, y0, img.width, y1);
+    var main = bandMedian(img, 0, y0, w, y1);
+    var bandH = Math.max(3, Math.round(h * 0.025));
+    var bands = [];
+    for (var y = y0; y + bandH <= y1; y += bandH) {
+      var c = bandMedian(img, 0, y, w, y + bandH);
+      var s = 0, n = 0;
+      for (var yy = y; yy < y + bandH; yy += 2) {
+        for (var x = 0; x < w; x += 3) {
+          var i = (yy * w + x) * 4;
+          s += pixelDist(img.data, i, c); n++;
+        }
+      }
+      bands.push({ c: c, rough: n ? s / n : 0 });
+    }
+    for (var st = 0; st < Math.min(4, bands.length); st++) {
+      var first = bands[st];
+      if (colorDist(first.c, main) < 60) return main;
+      var len = 0, rough = 0;
+      while (st + len < bands.length && colorDist(bands[st + len].c, first.c) < 40) { rough += bands[st + len].rough; len++; }
+      if (len < 3) continue;
+      rough /= len;
+      var rest = bands.slice(st + len).filter(function (b) { return colorDist(b.c, main) < 90; });
+      if (!rest.length) continue;
+      // 粗糙度取中位數：剛好跨在交界上的那一帶會特別粗，平均會被它拉高。
+      var restRough = medianOf(rest.map(function (b) { return b.rough; }));
+      var warmer = (main[0] - main[2]) - (first.c[0] - first.c[2]);
+      if (warmer < -60) continue;   // 上面那段反而比較暖：那是水面雜訊，不是水
+      if (restRough > rough + 6 || warmer > 60) return bandMedian(img, 0, y0 + st * bandH, w, y0 + (st + len) * bandH);
+    }
+    return main;
+  }
+
+  // 強光會把整個螢幕洗淡，水和回波的色差跟著縮小，固定門檻就全部漏掉。用畫面裡最強的那些
+  // 回波（色差的第 95 百分位）當對比度，低於正常值時等比例降低門檻；下限是 38 與水層自己雜訊
+  // 的四倍。色差連 60 都不到＝畫面裡大概只有水，不降，免得把雜訊放大成回波。
+  function adaptiveThreshold(img, bg, surfaceFrac, base) {
+    var w = img.width, h = img.height, all = [], water = [];
+    for (var y = Math.floor(h * (surfaceFrac || 0)); y < h; y += 4) {
+      for (var x = 0; x < w; x += 4) {
+        var i = (y * w + x) * 4;
+        var d = pixelDist(img.data, i, bg);
+        all.push(d);
+        if (d < 60) water.push(d);
+      }
+    }
+    if (!all.length || !water.length) return base;
+    var num = function (a, b) { return a - b; };
+    all.sort(num); water.sort(num);
+    var contrast = all[Math.floor(all.length * 0.95)];
+    if (contrast < 60 || contrast >= 190) return base;
+    return Math.min(base, Math.max(38, 4 * water[water.length >> 1], base * contrast / 190));
   }
 
   // 每一列在「最新資料那一條」裡跟背景差很多的像素比例。那一條離右緣留 12%：
@@ -813,7 +897,10 @@
     return runs;
   }
 
-  function findBottom(profile) {
+  // strength（可省略）是每一列跟水的平均色差，用來認「二次回波」：水淺底硬時，聲波在水面與
+  // 海底之間來回兩趟，會在兩倍（三倍）深度再畫一條比較弱的假海底。只取最後一段的話，
+  // 水深會報成兩倍——淺水提醒剛好不會響。
+  function findBottom(profile, strength) {
     var h = profile.length;
     var minRun = Math.max(3, Math.round(h * 0.06));
     // 只隔幾列的段先併起來再挑最後一段：海底回波裡常夾一兩列淡的（底部的數字、
@@ -829,7 +916,30 @@
     });
     var runs = merged.filter(function (r) { return r[1] - r[0] >= minRun; });
     if (!runs.length) return null;
-    return runs[runs.length - 1][0];
+    var lastRun = runs[runs.length - 1];
+    if (strength) {
+      var mean = function (r) { var s = 0; for (var y = r[0]; y < r[1]; y++) s += strength[y]; return s / (r[1] - r[0]); };
+      for (var i = 0; i < runs.length - 1; i++) {
+        var ratio = lastRun[0] / Math.max(1, runs[i][0]);
+        var k = Math.round(ratio);
+        if ((k === 2 || k === 3) && Math.abs(ratio - k) <= 0.1 * k && mean(runs[i]) >= mean(lastRun)) return runs[i][0];
+      }
+    }
+    return lastRun[0];
+  }
+
+  function rowStrength(img, bg, stripFrac, stripInset) {
+    var xs = stripBounds(img.width, stripFrac, stripInset);
+    var out = new Array(img.height);
+    for (var y = 0; y < img.height; y++) {
+      var s = 0;
+      for (var x = xs[0]; x < xs[1]; x++) {
+        var i = (y * img.width + x) * 4;
+        s += pixelDist(img.data, i, bg);
+      }
+      out[y] = s / (xs[1] - xs[0]);
+    }
+    return out;
   }
 
   function stripBounds(w, stripFrac, stripInset) {
@@ -861,7 +971,7 @@
       for (var x = 0; x < sw; x++) {
         var i = (y * w + x0 + x) * 4;
         var dr = img.data[i] - bg[0], dg = img.data[i + 1] - bg[1], db = img.data[i + 2] - bg[2];
-        if (dr * dr + dg * dg + db * db > t2) mask[y * sw + x] = 1;
+        if (dr * dr + dg * dg + db * db > t2 && !(o.pixelStatic && nearStatic(o.pixelStatic, w, h, x0 + x, y))) mask[y * sw + x] = 1;
       }
     }
     var blobs = [];
@@ -919,6 +1029,32 @@
     return hits;
   }
 
+  // 逐像素的固定物：深度刻度的數字是直接疊在捲動的聲納影像上的，判讀條常常壓到它。
+  // 只用上面那種整列的遮罩，刻度數字旁邊的整個深度都會變成盲區，魚剛好在 2.0 旁邊就不報。
+  // 捲動的回波在同一個像素上只停不到一秒，刻度字一直都在，所以逐像素累積分得開。
+  // 只累積右側 45%（判讀條會出現的範圍）。
+  function updatePixelStatic(ema, img, bg, threshold, alpha) {
+    var w = img.width, h = img.height, d = img.data;
+    var out = ema && ema.length === w * h ? ema : new Float32Array(w * h);
+    var t2 = threshold * threshold;
+    for (var y = 0; y < h; y++) {
+      for (var x = Math.floor(w * 0.55); x < w; x++) {
+        var q = y * w + x, i = q * 4;
+        var r = d[i] - bg[0], g = d[i + 1] - bg[1], b = d[i + 2] - bg[2];
+        out[q] += alpha * ((r * r + g * g + b * b > t2 ? 1 : 0) - out[q]);
+      }
+    }
+    return out;
+  }
+
+  // 附近兩個像素內有固定物就算：對位還會剩一兩個像素的抖動，字的邊緣會漏出來。
+  function nearStatic(ema, w, h, x, y) {
+    for (var yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++) {
+      for (var xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) if (ema[yy * w + xx] > 0.6) return true;
+    }
+    return false;
+  }
+
   function staticAlpha(frames) { return frames < 25 ? 0.12 : 0.02; }
 
   function updateStaticEma(ema, hits, alpha) {
@@ -951,19 +1087,29 @@
     var o = opts || {};
     var surfaceFrac = o.surfaceFrac || 0;
     var bg = estimateBackground(img, surfaceFrac);
-    var threshold = thresholdFor(o.sensitivity);
+    var threshold = adaptiveThreshold(img, bg, surfaceFrac, thresholdFor(o.sensitivity));
     var profile = columnProfile(img, bg, threshold, o.stripFrac, o.stripInset);
-    var bottomRow = findBottom(profile);
+    // 兩倍深度的判斷要求畫面最上緣就是水面（刻度從 0 開始）。
+    var bottomRow = findBottom(profile, o.topIsSurface === false ? null : rowStrength(img, bg, o.stripFrac, o.stripInset));
+    // 海底這一幀沒抓到、或突然深了一大截時，回波的搜尋範圍仍以剛才的海底為界，
+    // 不然碎掉的海底會被當成一堆回波報出去。
+    var limitRow = bottomRow;
+    if (o.bottomHint !== null && o.bottomHint !== undefined) {
+      var hintRow = Math.round(o.bottomHint * img.height);
+      if (bottomRow === null || bottomRow > hintRow + img.height * 0.08) limitRow = hintRow;
+    }
     var raw = findTargets(img, {
       background: bg, threshold: threshold, stripFrac: o.stripFrac, stripInset: o.stripInset,
-      surfaceFrac: surfaceFrac, bottomRow: bottomRow,
+      surfaceFrac: surfaceFrac, bottomRow: limitRow,
       minBlobFrac: minBlobFracFor(o.sensitivity),
+      pixelStatic: o.pixelStatic,
     });
     var mask = o.staticMask;
     var h = img.height;
     var targets = raw.filter(function (t) { return !(mask && mask[Math.min(h - 1, Math.round(t.centerFrac * h))]); });
     return {
       background: bg,
+      threshold: threshold,
       profile: profile,
       hits: rowHits(raw, h),
       bottomFrac: bottomRow === null ? null : bottomRow / profile.length,
@@ -984,28 +1130,35 @@
   // 每秒一次的偵測結果要穩定下來才換：外框與上次差很多時，連續兩次都一樣才接受；
   // 方向取最近五次的多數決。偵測失敗沿用上一次，連續失敗三次才宣告找不到。
   function smoothDetection(state, det) {
-    var s = state || { rect: null, dir: null, pending: null, votes: [], misses: 0 };
-    var next = { rect: s.rect, dir: s.dir, pending: s.pending, votes: s.votes.slice(), misses: s.misses };
+    var s = state || { rect: null, dir: null, pending: null, votes: [], misses: 0, hits: 0 };
+    var next = { rect: s.rect, dir: s.dir, pending: s.pending, votes: s.votes.slice(), misses: s.misses, hits: s.hits || 0, replaced: false };
     if (!det || !det.rect) {
       next.misses = s.misses + 1;
-      if (next.misses >= 3) { next.rect = null; next.dir = null; next.votes = []; next.pending = null; }
+      if (next.misses >= 3) { next.rect = null; next.dir = null; next.votes = []; next.pending = null; next.hits = 0; }
       return next;
     }
     next.misses = 0;
     var r = det.rect;
     if (!s.rect) {
       next.rect = r;
+      next.replaced = true;
     } else if (iou(s.rect, r) >= 0.6) {
+      // 連續對上幾次之後就少動一點：偵測本身有一格的誤差，框一直微調會讓深度跟著飄。
+      var a = next.hits >= 5 ? 0.15 : 0.4;
+      next.hits++;
       next.rect = {
-        x0: s.rect.x0 * 0.6 + r.x0 * 0.4, y0: s.rect.y0 * 0.6 + r.y0 * 0.4,
-        x1: s.rect.x1 * 0.6 + r.x1 * 0.4, y1: s.rect.y1 * 0.6 + r.y1 * 0.4,
+        x0: s.rect.x0 * (1 - a) + r.x0 * a, y0: s.rect.y0 * (1 - a) + r.y0 * a,
+        x1: s.rect.x1 * (1 - a) + r.x1 * a, y1: s.rect.y1 * (1 - a) + r.y1 * a,
       };
       next.pending = null;
     } else if (s.pending && iou(s.pending, r) >= 0.6) {
       next.rect = r;
       next.pending = null;
       next.votes = [];
+      next.hits = 0;
+      next.replaced = true;
     } else {
+      next.hits = 0;
       next.pending = r;
     }
     if (det.dir) next.votes = next.votes.concat([det.dir]).slice(-5);
@@ -1017,33 +1170,98 @@
     return next;
   }
 
+  // 最近 5 幀裡有 3 幀在差不多的深度看到才報：單幀的反光閃一下不算，中間漏一幀也不會重來。
+  // 冷卻用深度距離算，不用分格——舊版每 5% 一格，回波剛好在格線上抖就會重複報。
+  // 同時有好幾個就一次報完（最多三個，取最明顯的）。cfg.muted：暖機期只累積、不報，
+  // 也不吃掉冷卻；舊版暖機期照樣記冷卻，剛開始那幾秒出現的魚會整整 8 秒不報。
   function updateTracker(state, targets, now, cfg) {
     var c = cfg || {};
     var tol = c.tolerance || 0.04;
+    var need = c.need || 3, windowSize = c.window || 5;
     var minGap = c.minGapMs || 3000;
-    var bandCooldown = c.bandCooldownMs || 8000;
-    var s = state || { prev: [], lastAlertAt: -Infinity, bands: {} };
-    var centers = targets.map(function (t) { return t.centerFrac; });
-    var confirmed = targets.filter(function (t) {
-      return s.prev.some(function (p) { return Math.abs(p - t.centerFrac) <= tol; });
-    });
-    var alerts = [];
-    var bands = {};
-    Object.keys(s.bands).forEach(function (k) { if (now - s.bands[k] < bandCooldown) bands[k] = s.bands[k]; });
+    var cooldown = c.bandCooldownMs || 8000;
+    var s = state || { history: [], lastAlertAt: -Infinity, recent: [] };
+    var history = s.history.concat([targets.map(function (t) { return t.centerFrac; })]).slice(-windowSize);
+    var recent = s.recent.filter(function (r) { return now - r.at < cooldown; });
     var lastAlertAt = s.lastAlertAt;
-    if (confirmed.length && now - lastAlertAt >= minGap) {
-      confirmed.sort(function (a, b) { return b.peak - a.peak || a.centerFrac - b.centerFrac; });
-      for (var i = 0; i < confirmed.length; i++) {
-        var key = String(Math.round(confirmed[i].centerFrac / 0.05));
-        if (bands[key] === undefined) {
-          bands[key] = now;
-          lastAlertAt = now;
-          alerts.push(confirmed[i]);
-          break;
-        }
+    var alerts = [];
+    if (!c.muted && now - lastAlertAt >= minGap) {
+      alerts = targets.filter(function (t) {
+        var seen = history.filter(function (f) { return f.some(function (p) { return Math.abs(p - t.centerFrac) <= tol; }); }).length;
+        return seen >= need && !recent.some(function (r) { return Math.abs(r.c - t.centerFrac) < 0.05; });
+      }).sort(function (a, b) { return b.peak - a.peak; }).slice(0, 3)
+        .sort(function (a, b) { return a.centerFrac - b.centerFrac; });
+      if (alerts.length) {
+        lastAlertAt = now;
+        alerts.forEach(function (t) { recent.push({ c: t.centerFrac, at: now }); });
       }
     }
-    return { state: { prev: centers, lastAlertAt: lastAlertAt, bands: bands }, alerts: alerts };
+    return { state: { history: history, lastAlertAt: lastAlertAt, recent: recent }, alerts: alerts };
+  }
+
+  // ── 追蹤螢幕位置 ──
+  // 找螢幕很貴，隔一秒以上才跑一次；中間手一晃，框就對不上，海底讀數跟著上下跳。
+  // 每一幀用螢幕四條邊附近的亮度剖面跟參考剖面對位，算出這一幀平移了多少。
+  // box 是像素座標 {x0,y0,x1,y1}；回傳四條邊各一段長度 2*span+1 的剖面。
+  function edgeProfiles(img, box, span) {
+    var w = img.width, h = img.height, d = img.data;
+    var one = function (fixed, a, b, horizontal) {
+      var out = [];
+      var lo = Math.round(a + (b - a) * 0.1), hi = Math.round(b - (b - a) * 0.1);
+      for (var o = -span; o <= span; o++) {
+        var p = Math.round(fixed) + o;
+        if (p < 0 || p >= (horizontal ? h : w)) { out.push(null); continue; }
+        var s = 0, n = 0;
+        for (var q = Math.max(0, lo); q < Math.min(hi, horizontal ? w : h); q += 3) {
+          var i = (horizontal ? p * w + q : q * w + p) * 4;
+          s += Math.max(d[i], d[i + 1], d[i + 2]); n++;
+        }
+        out.push(n ? s / n : null);
+      }
+      return out;
+    };
+    return { v: [one(box.y0, box.x0, box.x1, true), one(box.y1, box.x0, box.x1, true)],
+      h: [one(box.x0, box.y0, box.y1, false), one(box.x1, box.y0, box.y1, false)], span: span };
+  }
+
+  // ref 是參考剖面（span = R），cur 是同一個框位置上的剖面（span = 2R）。回傳 { dx, dy, ok }；
+  // 邊緣對比太低或對不起來時 ok 是 false、位移當 0，不猜。
+  function estimateShift(ref, cur) {
+    var R = ref.span;
+    var axis = function (refs, curs) {
+      var cost = [], contrast = 0;
+      refs.forEach(function (r) {
+        var v = r.filter(function (x) { return x !== null; });
+        if (v.length) contrast = Math.max(contrast, Math.max.apply(null, v) - Math.min.apply(null, v));
+      });
+      if (contrast < 15) return { s: 0, ok: false };
+      for (var s = -R; s <= R; s++) {
+        var sum = 0, n = 0;
+        for (var e = 0; e < refs.length; e++) {
+          for (var i = 0; i < refs[e].length; i++) {
+            var a = refs[e][i], b = curs[e][i + R + s];
+            if (a === null || b === null || b === undefined) continue;
+            sum += Math.abs(a - b); n++;
+          }
+        }
+        cost.push(n > R ? sum / n + Math.abs(s) * 0.02 : Infinity);
+      }
+      var best = R;
+      cost.forEach(function (c, k) { if (c < cost[best]) best = k; });
+      return { s: best - R, ok: cost[best] < contrast * 0.35 };
+    };
+    var y = axis(ref.v, cur.v), x = axis(ref.h, cur.h);
+    return { dx: x.ok ? x.s : 0, dy: y.ok ? y.s : 0, ok: x.ok && y.ok };
+  }
+
+  function cropPixels(img, x0, y0, w, h) {
+    var out = new Uint8ClampedArray(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      var sy = Math.max(0, Math.min(img.height - 1, y0 + y));
+      var from = Math.max(0, x0), to = Math.min(img.width, x0 + w);
+      out.set(img.data.subarray((sy * img.width + from) * 4, (sy * img.width + to) * 4), (y * w + from - x0) * 4);
+    }
+    return { width: w, height: h, data: out };
   }
 
   function medianOf(values) {
@@ -1100,7 +1318,13 @@
     colorAxisFrom: colorAxisFrom,
     axisOf: axisOf,
     reconcileDir: reconcileDir,
+    voteDir: voteDir,
     looksLikeSideScan: looksLikeSideScan,
+    adaptiveThreshold: adaptiveThreshold,
+    edgeProfiles: edgeProfiles,
+    estimateShift: estimateShift,
+    cropPixels: cropPixels,
+    alertPhraseMany: alertPhraseMany,
     lineFeatures: lineFeatures,
     columnFeatures: columnFeatures,
     locateNewest: locateNewest,
@@ -1114,6 +1338,7 @@
     findBottom: findBottom,
     findTargets: findTargets,
     rowHits: rowHits,
+    updatePixelStatic: updatePixelStatic,
     staticAlpha: staticAlpha,
     updateStaticEma: updateStaticEma,
     staticMaskFrom: staticMaskFrom,
@@ -1134,6 +1359,12 @@
   var PROC_WIDTH = 640;
   var PROC_INTERVAL_MS = 120;
   var DETECT_INTERVAL_MS = 1000;
+  var DETECT_LOCKED_MS = 3000;   // 連續對上五次之後，找螢幕改成三秒一次，中間靠邊緣追蹤
+  var ROI_LONG = 400;            // 聲納那一塊固定重取樣成長邊 400 像素來判讀
+  var ROI_MARGIN = 40;
+  var TRACK_SPAN = 18;
+  var MOTION_INTERVAL_MS = 240;
+  var LOST_VOICE_MS = 10000;
   var STRIP_FRAC = 0.06;
   var STRIP_INSET = 0.12;
 
@@ -1154,12 +1385,23 @@
   var tracker = null;
   var shallowState = null;
   var staticEma = null;
+  var pixelStatic = null;
   var lastResult = null;
-  var lastKey = "";
-  var lastBottomRaw = null;
+  var lastDir = null;
+  var lastReadout = "";
+  var bottomRecent = [];      // [{t, f}]：最近一秒的海底位置，取中位數顯示與校正
+  var offset = { x: 0, y: 0 };  // 追蹤到的螢幕位移（相對於上次偵測或手動框，0〜1）
+  var trackRef = null;        // 邊緣參考剖面
+  var roiSize = null;         // {w, h}：判讀用的固定像素大小
+  var sideVotes = [];
+  var lastMotionAt = -Infinity;
+  var lastVideoTime = -1;
+  var lastVideoAt = 0;
+  var trouble = null;         // {kind, since, told}：找不到螢幕、相機停住這類「看不到」的狀態
   var framesSinceReset = 0;
   var featureHistory = [];    // [{t, f}]：標準方向圖的逐欄特徵，用來找捲動區
   var newestFrac = null;      // 最新資料那一緣（0〜1），由捲動推得；推不出來時用固定留邊
+  var newestVotes = [];
   var sideScan = false;
   var camHistory = [];        // [{t, rect, h, v}]：相機座標下框內的逐線特徵，用來看捲動方向
   var motionVotes = [];       // 最近幾次由捲動推得的方向
@@ -1171,6 +1413,8 @@
   var wakeLock = null;
   var procCanvas = null;
   var procCtx = null;
+  var roiCanvas = null;
+  var roiCtx = null;
   var logItems = [];
 
   function $(id) { return document.getElementById(id); }
@@ -1214,6 +1458,8 @@
   }
 
   function setReadout(main, sub) {
+    if (main + "|" + sub === lastReadout) return;
+    lastReadout = main + "|" + sub;
     els.readout.textContent = main;
     var small = document.createElement("small");
     small.textContent = sub || "";
@@ -1320,12 +1566,43 @@
   function resetTracking() {
     framesSinceReset = 0;
     featureHistory = [];
+    newestVotes = [];
     newestFrac = null;
     resetAt = performance.now();
     tracker = null;
     shallowState = null;
     staticEma = null;
+    pixelStatic = null;
     lastResult = null;
+    bottomRecent = [];
+  }
+
+  function resetMotion() {
+    camHistory = [];
+    motionVotes = [];
+    motionDir = null;
+  }
+
+  // 換了畫面來源、框選或轉了手機：之前學到的位置與方向全部作廢。
+  function resetPosition() {
+    detection = null;
+    offset = { x: 0, y: 0 };
+    trackRef = null;
+    roiSize = null;
+    sideVotes = [];
+    sideScan = false;
+    lastDetect = -Infinity;
+    lastDir = null;
+    resetMotion();
+    resetTracking();
+  }
+
+  // 使用者多半沒在看手機，「看不到魚探」不能只寫在畫面上：連續 10 秒就用語音講一次。
+  function reportTrouble(kind, phrase, now, wait) {
+    // 原因在「找不到」與「分不出方向」之間跳來跳去時，計時不歸零。
+    if (!trouble || (kind === "stall") !== (trouble.kind === "stall")) trouble = { kind: kind, since: now, told: false };
+    trouble.okSince = 0;
+    if (!trouble.told && now - trouble.since >= wait) { trouble.told = true; notify(phrase); }
   }
 
   function stop(message) {
@@ -1356,14 +1633,64 @@
       procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
     }
     if (procCanvas.width !== w || procCanvas.height !== h) {
+      if (procCanvas.width && procCanvas.height && running) resetPosition();
       procCanvas.width = w;
       procCanvas.height = h;
     }
   }
 
+  // 從原始影格直接取聲納那一塊（外加一圈邊），重取樣成固定大小。舊版從縮成 640 寬的整張圖裡切，
+  // 手機橫拿時魚探只剩一百多像素寬，小魚就糊掉了；固定大小也讓前後兩幀可以直接比。
+  function grabRoi(rect, size) {
+    var rw = (rect.x1 - rect.x0) * size.w, rh = (rect.y1 - rect.y0) * size.h;
+    var aspect = rw / rh;
+    if (!roiSize || Math.abs(roiSize.w / roiSize.h / aspect - 1) > 0.08) {
+      if (roiSize) { resetMotion(); resetTracking(); }
+      roiSize = aspect >= 1 ? { w: ROI_LONG, h: Math.max(60, Math.round(ROI_LONG / aspect)) }
+        : { w: Math.max(60, Math.round(ROI_LONG * aspect)), h: ROI_LONG };
+      trackRef = null;
+    }
+    var cw = roiSize.w + 2 * ROI_MARGIN, ch = roiSize.h + 2 * ROI_MARGIN;
+    if (!roiCanvas) {
+      roiCanvas = document.createElement("canvas");
+      roiCtx = roiCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (roiCanvas.width !== cw || roiCanvas.height !== ch) { roiCanvas.width = cw; roiCanvas.height = ch; }
+    var kx = rw / roiSize.w, ky = rh / roiSize.h;
+    var sx = rect.x0 * size.w - ROI_MARGIN * kx, sy = rect.y0 * size.h - ROI_MARGIN * ky;
+    // 超出影格的部分自己裁掉：有些 Safari 版本對超界的來源矩形整塊不畫。
+    var x0 = Math.max(0, sx), y0 = Math.max(0, sy);
+    var x1 = Math.min(size.w, sx + cw * kx), y1 = Math.min(size.h, sy + ch * ky);
+    roiCtx.fillStyle = "#000";
+    roiCtx.fillRect(0, 0, cw, ch);
+    if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+    roiCtx.drawImage(source, x0, y0, x1 - x0, y1 - y0, (x0 - sx) / kx, (y0 - sy) / ky, (x1 - x0) / kx, (y1 - y0) / ky);
+    return roiCtx.getImageData(0, 0, cw, ch);
+  }
+
+  // 取這一幀的聲納像素（相機方向），順便追蹤位移。
+  function trackedPixels(rect, size) {
+    var img = grabRoi(rect, size);
+    if (!img) return null;
+    var box = { x0: ROI_MARGIN, y0: ROI_MARGIN, x1: ROI_MARGIN + roiSize.w, y1: ROI_MARGIN + roiSize.h };
+    if (!trackRef) {
+      trackRef = edgeProfiles(img, box, TRACK_SPAN);
+      return cropPixels(img, ROI_MARGIN, ROI_MARGIN, roiSize.w, roiSize.h);
+    }
+    var shift = estimateShift(trackRef, edgeProfiles(img, box, TRACK_SPAN * 2));
+    offset.x += shift.dx / roiSize.w * (rect.x1 - rect.x0);
+    offset.y += shift.dy / roiSize.h * (rect.y1 - rect.y0);
+    return cropPixels(img, ROI_MARGIN + shift.dx, ROI_MARGIN + shift.dy, roiSize.w, roiSize.h);
+  }
+
+  function shiftRect(r) {
+    if (!r) return null;
+    return { x0: r.x0 + offset.x, y0: r.y0 + offset.y, x1: r.x1 + offset.x, y1: r.y1 + offset.y };
+  }
+
   function regionPixels(r) {
-    var px = Math.floor(r.x0 * procCanvas.width);
-    var py = Math.floor(r.y0 * procCanvas.height);
+    var px = Math.max(0, Math.floor(r.x0 * procCanvas.width));
+    var py = Math.max(0, Math.floor(r.y0 * procCanvas.height));
     var pw = Math.max(8, Math.floor((r.x1 - r.x0) * procCanvas.width));
     var ph = Math.max(8, Math.floor((r.y1 - r.y0) * procCanvas.height));
     return procCtx.getImageData(px, py, pw, ph);
@@ -1372,52 +1699,59 @@
   // 目前要判讀的區域與方向：手動框選優先，其次是自動偵測；方向有手動覆寫就用覆寫的。
   // 方向的優先順序：手動指定 > 由捲動推得 > 由顏色與紋理推得（靜態畫面才會只剩這個）。
   function currentTarget() {
-    var rect = roiMode === "manual" ? normalizeRoi(manualRoi) : (detection && detection.rect);
+    var rect = shiftRect(roiMode === "manual" ? normalizeRoi(manualRoi) : (detection && detection.rect));
     if (!rect) return null;
     var dir = dirOverride || reconcileDir(motionDir, detection && detection.dir, colorAxis);
     return { rect: rect, dir: dir };
   }
 
-  function updateMotionDir(rect, now) {
-    var pix = regionPixels(rect);
-    var entry = { t: now, rect: rect, h: lineFeatures(pix, "h"), v: lineFeatures(pix, "v") };
+  // pix 已經對齊過（固定大小、跟著螢幕位移走），前後兩幀可以直接比。
+  function updateMotionDir(pix, now) {
+    var entry = { t: now, h: lineFeatures(pix, "h"), v: lineFeatures(pix, "v") };
     camHistory.push(entry);
     // 跟 1.5 秒前比，不是半秒：魚探捲得很慢（一個畫面寬要捲二、三十秒），半秒只捲動
-    // 兩三個像素，跟手抖一樣大，手持時捲動方向會亂跳（合成的手持影片上左右下輪流出現）。
+    // 幾個像素，跟對位剩下的誤差差不多大，捲動方向會亂跳。
     while (camHistory.length > 1 && now - camHistory[0].t > 2600) camHistory.shift();
     var prev = null;
     for (var i = camHistory.length - 1; i >= 0; i--) {
       if (now - camHistory[i].t >= 1500) { prev = camHistory[i]; break; }
     }
-    // 跟半秒前比，要用「同一個框」切出來的特徵。自動偵測的框每秒重算、會抖一兩格；
-    // 第一版要求兩次的框逐位相等，結果手持時捲動判斷從來沒跑過，一直退回顏色判斷
-    // （橫拿的實機截圖就是這樣被判成「海底在右」）。框差不多就用舊框重切一次現在的畫面。
-    if (!prev || iou(prev.rect, rect) < 0.85) return;
-    var same = prev.rect === rect ? pix : regionPixels(prev.rect);
-    var cur = same === pix ? entry : { h: lineFeatures(same, "h"), v: lineFeatures(same, "v") };
-    var d = detectScrollDir(cur.h, prev.h, cur.v, prev.v);
+    if (!prev) return;
+    var d = detectScrollDir(entry.h, prev.h, entry.v, prev.v);
     if (!d || (colorAxis && axisOf(d) !== colorAxis)) return;
-    motionVotes = motionVotes.concat([d]).slice(-7);
-    var counts = {};
-    motionVotes.forEach(function (x) { counts[x] = (counts[x] || 0) + 1; });
-    var top = null;
-    Object.keys(counts).forEach(function (x) { if (!top || counts[x] > counts[top]) top = x; });
-    if (top && counts[top] >= 4) motionDir = top;
+    motionVotes = motionVotes.concat([d]).slice(-12);
+    motionDir = voteDir(motionDir, motionVotes);
   }
 
   function runDetection() {
-    var full = procCtx.getImageData(0, 0, procCanvas.width, procCanvas.height);
-    var rect = roiMode === "manual" ? normalizeRoi(manualRoi) : detectScreenRect(full);
-    var dir = null;
-    sideScan = false;
-    colorAxis = null;
+    procCtx.drawImage(source, 0, 0, procCanvas.width, procCanvas.height);
+    var rect;
+    if (roiMode === "manual") {
+      rect = shiftRect(normalizeRoi(manualRoi));
+    } else {
+      rect = detectScreenRect(procCtx.getImageData(0, 0, procCanvas.width, procCanvas.height));
+      // 先把追蹤到的位移併進上次的框，再跟這次的結果比。
+      if (detection && detection.rect) detection.rect = shiftRect(detection.rect);
+      offset = { x: 0, y: 0 };
+      trackRef = null;
+    }
+    var dir = null, scores = null, side = false;
     if (rect) {
       var pix = regionPixels(rect);
-      sideScan = looksLikeSideScan(pix);
-      dir = sideScan ? null : detectDepthDir(pix);
-      if (!sideScan) colorAxis = colorAxisFrom(depthDirScores(pix));
+      side = looksLikeSideScan(pix);
+      if (!side) { scores = depthDirScores(pix); dir = detectDepthDir(pix, scores); }
+      sideVotes = sideVotes.concat([side]).slice(-3);
     }
-    detection = smoothDetection(detection, rect ? { rect: rect, dir: dir } : null);
+    // 單獨一次看起來像側掃不算數，免得一陣反光就把判讀停掉。
+    var yes = sideVotes.filter(Boolean).length;
+    sideScan = yes >= 2 || (yes === 1 && sideVotes.length === 1);
+    colorAxis = scores ? colorAxisFrom(scores) : null;
+    if (roiMode === "manual") {
+      detection = smoothDetection(detection, rect ? { rect: normalizeRoi(manualRoi), dir: dir } : null);
+    } else {
+      detection = smoothDetection(detection, rect ? { rect: rect, dir: dir } : null);
+      if (detection.replaced) { roiSize = null; resetMotion(); resetTracking(); }
+    }
     updateDetectState();
   }
 
@@ -1434,42 +1768,61 @@
     var size = sourceSize();
     if (!size || !size.w || !size.h) return;
     ensureProcCanvas(size);
-    procCtx.drawImage(source, 0, 0, procCanvas.width, procCanvas.height);
-    if (now - lastDetect >= DETECT_INTERVAL_MS) {
+    if (cameraStalled(now)) return;
+    var every = detection && detection.hits >= 5 && !detection.misses && !detection.pending ? DETECT_LOCKED_MS : DETECT_INTERVAL_MS;
+    if (now - lastDetect >= every) {
       lastDetect = now;
       runDetection();
     }
     var t0 = currentTarget();
-    if (t0 && !sideScan) updateMotionDir(t0.rect, now);
+    var pix = t0 && !(sideScan && !dirOverride) ? trackedPixels(t0.rect, size) : null;
+    var motionDue = now - lastMotionAt >= MOTION_INTERVAL_MS;
+    if (motionDue) lastMotionAt = now;
+    if (pix && motionDue) updateMotionDir(pix, now);
     var t = currentTarget();
-    if (!t) {
+    if (!t || (!pix && !sideScan)) {
       lastResult = null;
       setReadout("找不到魚探螢幕", roiMode === "manual" ? "請重新框選" : "讓魚探連外框整個入鏡、避開反光；或在設定裡改成手動框選");
+      reportTrouble("lost", "看不到魚探螢幕", now, LOST_VOICE_MS);
       return;
     }
     if (sideScan && !dirOverride) {
       lastResult = null;
       setReadout("這看起來是側掃（SideScan）畫面", "這頁只判讀 2D 聲納：請把魚探切到 2D 單一畫面");
+      reportTrouble("side", "現在是側掃畫面，沒有在判讀", now, LOST_VOICE_MS);
       return;
     }
     if (!t.dir) {
       lastResult = null;
       setReadout("分不出哪邊是海底", "到設定裡按「方向不對？換一個」指定方向");
+      reportTrouble("dir", "分不出哪邊是海底，沒有在判讀", now, LOST_VOICE_MS);
       return;
     }
-    var key = t.dir + ":" + [t.rect.x0, t.rect.y0, t.rect.x1, t.rect.y1].map(function (v) { return v.toFixed(2); }).join(",");
-    if (key.split(":")[0] !== lastKey.split(":")[0]) resetTracking();
-    lastKey = key;
+    // 要連續正常兩秒才算恢復：偶爾框到一次別的東西不該把計時歸零。
+    if (trouble) {
+      if (!trouble.okSince) trouble.okSince = now;
+      if (now - trouble.okSince > 2000) trouble = null;
+    }
+    if (t.dir !== lastDir) resetTracking();
+    lastDir = t.dir;
 
-    var canon = canonicalize(regionPixels(t.rect), t.dir);
-    updateNewest(canon, now);
+    var canon = canonicalize(pix, t.dir);
+    if (motionDue) updateNewest(canon, now);
+    bottomRecent = bottomRecent.filter(function (b) { return now - b.t < 1500; });
+    var heldBottom = medianOf(bottomRecent.map(function (b) { return b.f; }));
     var result = analyzeFrame(canon, {
       sensitivity: Number(els.sensitivity.value),
       surfaceFrac: Number(els.surfaceZone.value) / 100,
       stripFrac: STRIP_FRAC,
       stripInset: currentInset(),
       staticMask: staticMaskFrom(staticEma),
+      pixelStatic: pixelStatic,
+      bottomHint: heldBottom,
+      topIsSurface: Number(els.rangeTop.value) === 0,
     });
+    if (result.bottomFrac !== null) bottomRecent.push({ t: now, f: result.bottomFrac });
+    result.bottomFrac = medianOf(bottomRecent.map(function (b) { return b.f; }));
+    pixelStatic = updatePixelStatic(pixelStatic, canon, result.background, result.threshold, staticAlpha(framesSinceReset));
     staticEma = updateStaticEma(staticEma, result.hits, staticAlpha(framesSinceReset));
     framesSinceReset++;
     lastResult = result;
@@ -1480,23 +1833,20 @@
     var bottom = els.rangeBottom.value;
     var u = unit();
     var bottomDepth = result.bottomFrac === null ? null : depthAt(result.bottomFrac);
-    lastBottomRaw = result.bottomFrac === null ? null : rowToDepth(result.bottomFrac, top, bottom);
-    var tr = updateTracker(tracker, result.targets, now);
+    var tr = updateTracker(tracker, result.targets, now, { muted: warming });
     tracker = tr.state;
+    var depths = tr.alerts.map(function (target) { return depthAt(target.centerFrac); }).filter(function (d) { return d !== null; });
+    if (depths.length) notify(alertPhraseMany(depths, u));
     if (!warming) {
-      tr.alerts.forEach(function (target) {
-        var d = depthAt(target.centerFrac);
-        if (d !== null) notify(alertPhrase(d, u));
-      });
+      var sc = shallowCheck(shallowState, bottomDepth, now, els.shallowAlarm.value);
+      shallowState = sc.state;
+      if (sc.fire) notify(shallowPhrase(sc.depth, u));
     }
-    var sc = shallowCheck(shallowState, bottomDepth, now, els.shallowAlarm.value);
-    shallowState = sc.state;
-    if (sc.fire) notify(shallowPhrase(sc.depth, u));
 
     var echoText = result.targets.length
       ? "回波 " + result.targets.map(function (x) { return formatDepth(depthAt(x.centerFrac)); }).join("、") + " " + unitShort(u)
       : "水層沒有回波";
-    var sub = "海底 " + (bottomDepth === null ? "沒偵測到" : formatDepth(bottomDepth) + " " + unitShort(u)) + "　" + DIR_LABEL[t.dir];
+    var sub = "海底 " + (bottomDepth === null ? "沒偵測到" : formatDepth(bottomDepth) + " " + unitShort(u)) + "　" + DIR_LABEL[t.dir] + (dirOverride ? "（手動指定）" : "");
     if (warming) sub += "　（暖機中，先不出聲）";
     if (result.exposure === "glare") sub += "　⚠ 畫面太亮，可能是反光";
     if (result.exposure === "dark") sub += "　⚠ 畫面太暗";
@@ -1504,19 +1854,38 @@
     setReadout(echoText, sub);
   }
 
-  // 半秒前的特徵跟現在比，推出最新資料那一緣；平滑一下免得判讀條跳來跳去。
+  // 相機被系統中斷（來電、切到別的 App、過熱）時，video 會停在最後一格而且沒有任何錯誤。
+  // 不擋的話這頁會一直「監看」一張靜止的照片。測試用的圖片與影片不適用。
+  function cameraStalled(now) {
+    if (!stream || source !== els.video) return false;
+    if (els.video.currentTime !== lastVideoTime) {
+      lastVideoTime = els.video.currentTime;
+      lastVideoAt = now;
+      return false;
+    }
+    if (now - lastVideoAt < 3000) return false;
+    lastResult = null;
+    setReadout("相機畫面停住了", "可能被來電或別的 App 中斷。回到這一頁；沒恢復就按停止再重新開始");
+    reportTrouble("stall", "相機畫面停住了", now, 0);
+    if (els.video.paused) els.video.play().catch(function () {});
+    return true;
+  }
+
+  // 約一秒前的特徵跟現在比，推出最新資料那一緣；平滑一下免得判讀條跳來跳去。
   function updateNewest(canon, now) {
     var f = columnFeatures(canon);
     featureHistory.push({ t: now, f: f });
-    while (featureHistory.length > 1 && now - featureHistory[0].t > 900) featureHistory.shift();
+    while (featureHistory.length > 1 && now - featureHistory[0].t > 1600) featureHistory.shift();
     var prev = null;
     for (var i = featureHistory.length - 1; i >= 0; i--) {
-      if (now - featureHistory[i].t >= 400) { prev = featureHistory[i]; break; }
+      if (now - featureHistory[i].t >= 900) { prev = featureHistory[i]; break; }
     }
     if (!prev || prev.f.length !== f.length) return;
     var loc = locateNewest(f, prev.f);
     if (!loc) return;
-    newestFrac = newestFrac === null ? loc.newestFrac : newestFrac * 0.8 + loc.newestFrac * 0.2;
+    // 取最近九次的中位數：單次可能只認到一部分捲動區，用平均會被拉著飄，判讀條跟著左右移。
+    newestVotes = newestVotes.concat([loc.newestFrac]).slice(-9);
+    if (newestVotes.length >= 3) newestFrac = medianOf(newestVotes);
   }
 
   // 判讀條離最新那一緣留 3%；還推不出捲動位置時用固定的 12%。
@@ -1531,8 +1900,8 @@
       if (now - lastProc >= PROC_INTERVAL_MS) {
         lastProc = now;
         processOnce(now);
+        drawOverlay();
       }
-      drawOverlay();
       rafId = requestAnimationFrame(frame);
     } catch (e) {
       stop("判讀時發生錯誤，已停止：" + (e && e.message ? e.message : e));
@@ -1625,12 +1994,11 @@
 
   function beginLoop() {
     running = true;
-    resetTracking();
-    camHistory = [];
-    motionVotes = [];
-    motionDir = null;
-    detection = null;
-    lastDetect = -Infinity;
+    resetPosition();
+    trouble = null;
+    lastReadout = "";
+    lastVideoTime = -1;
+    lastVideoAt = performance.now();
     els.startBtn.hidden = true;
     els.stopBtn.hidden = false;
     lastProc = 0;
@@ -1648,9 +2016,16 @@
     setState("正在要相機權限…");
     navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
     }).then(function (s) {
       stream = s;
+      s.getVideoTracks().forEach(function (track) {
+        track.addEventListener("ended", function () {
+          if (stream !== s || !running) return;
+          stop("相機被系統關掉了，請重新按開始監看。");
+          notify("相機已停止");
+        });
+      });
       els.video.srcObject = s;
       source = els.video;
       return els.video.play();
@@ -1716,9 +2091,7 @@
     if (!next) { setState("框太小了，請重新框選。", "warn"); return; }
     manualRoi = next;
     roiMode = "manual";
-    detection = null;
-    lastDetect = -Infinity;
-    resetTracking();
+    resetPosition();
     syncModeButtons();
     saveSettings();
     setState("已改成手動框選。", "ok");
@@ -1780,8 +2153,10 @@
 
     syncCalibration();
     els.calBtn.addEventListener("click", function () {
-      var k = calibrationRatio(els.calDepth.value, lastBottomRaw);
-      if (lastBottomRaw === null) { els.calState.textContent = "現在沒偵測到海底，先開始監看並對準螢幕。"; return; }
+      var f = medianOf(bottomRecent.map(function (b) { return b.f; }));
+      var raw = f === null ? null : rowToDepth(f, els.rangeTop.value, els.rangeBottom.value);
+      var k = calibrationRatio(els.calDepth.value, raw);
+      if (raw === null) { els.calState.textContent = "現在沒偵測到海底，先開始監看並對準螢幕。"; return; }
       if (k === null) { els.calState.textContent = "差太多（超過一倍），多半是當下沒偵測對，沒有套用。"; return; }
       calRatio = k;
       saveSettings();
@@ -1794,12 +2169,7 @@
     els.autoBtn.addEventListener("click", function () {
       roiMode = "auto";
       dirOverride = null;
-      detection = null;
-      camHistory = [];
-      motionVotes = [];
-      motionDir = null;
-      lastDetect = -Infinity;
-      resetTracking();
+      resetPosition();
       syncModeButtons();
       saveSettings();
       setState("已改回自動偵測。", "ok");
@@ -1828,7 +2198,13 @@
       els[id].addEventListener("change", function () { bindOutputs(); saveSettings(); });
     });
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible" && running) requestWakeLock();
+      if (document.visibilityState !== "visible" || !running) return;
+      requestWakeLock();
+      if (stream && els.video.paused) els.video.play().catch(function () {});
+      try { if (audioCtx && audioCtx.state !== "running") audioCtx.resume(); } catch (e) { /* 忽略 */ }
+      lastVideoAt = performance.now();
+      resetMotion();
+      resetTracking();
     });
     window.addEventListener("resize", drawOverlay);
   }
