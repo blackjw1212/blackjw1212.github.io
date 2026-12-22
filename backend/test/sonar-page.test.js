@@ -145,7 +145,7 @@ test("頁面公開的 helper 契約", async () => {
   const { app } = await loadPage();
   for (const name of [
     "thresholdFor", "minBlobFracFor", "normalizeRoi", "rowToDepth", "formatDepth", "alertPhrase", "shallowPhrase",
-    "calibrationRatio", "detectScreenRect", "detectDepthDir", "colorAxisFrom", "axisOf", "reconcileDir", "depthDirScores", "looksLikeSideScan",
+    "calibrationRatio", "detectScreenRect", "detectDepthDir", "colorAxisFrom", "axisOf", "reconcileDir", "voteDir", "adaptiveThreshold", "edgeProfiles", "estimateShift", "cropPixels", "updatePixelStatic", "alertPhraseMany", "depthDirScores", "looksLikeSideScan",
     "lineFeatures", "columnFeatures", "locateNewest", "scrollVotes", "detectScrollDir", "canonicalize", "canonToCam", "nextDir",
     "estimateBackground", "stripBounds", "columnProfile", "findBottom", "findTargets", "updateStaticEma",
     "rowHits", "staticAlpha", "staticMaskFrom", "exposureWarning", "analyzeFrame", "iou", "smoothDetection", "updateTracker", "shallowCheck",
@@ -533,24 +533,112 @@ test("換方向的按鈕依序輪過四個方向", async () => {
 
 // ── 提醒與換算 ──────────────────────────────────────────────────────────
 
-test("連續兩幀才報、同一深度帶有冷卻、整體有最短間隔", async () => {
+test("五幀裡有三幀才報、同一深度有冷卻、整體有最短間隔、暖機期不吃掉冷卻", async () => {
   const { app } = await loadPage();
   const { updateTracker } = app.helpers;
-  const t = (c) => ({ centerFrac: c, startFrac: c - 0.01, endFrac: c + 0.01, peak: 1 });
-  let r = updateTracker(null, [t(0.4)], 0);
-  assert.equal(r.alerts.length, 0, "單幀不報");
-  r = updateTracker(r.state, [t(0.41)], 120);
-  assert.equal(r.alerts.length, 1, "第二幀在相近深度才報");
-  r = updateTracker(r.state, [t(0.41)], 240);
-  assert.equal(r.alerts.length, 0, "最短間隔內不再報");
-  r = updateTracker(r.state, [t(0.41)], 4000);
-  assert.equal(r.alerts.length, 0, "同一深度帶還在冷卻");
-  r = updateTracker(r.state, [t(0.70)], 4100);
-  r = updateTracker(r.state, [t(0.70)], 4200);
-  assert.equal(r.alerts.length, 1, "別的深度帶過了最短間隔可以報");
-  r = updateTracker(r.state, [t(0.41)], 9000);
-  r = updateTracker(r.state, [t(0.41)], 9100);
-  assert.equal(r.alerts.length, 1, "冷卻結束後同一深度帶可以再報");
+  const t = (c, peak = 1) => ({ centerFrac: c, startFrac: c - 0.01, endFrac: c + 0.01, peak });
+  const run = (state, frames, from, cfg) => {
+    const alerts = [];
+    frames.forEach((f, i) => { const r = updateTracker(state, f, from + i * 120, cfg); state = r.state; r.alerts.forEach((a) => alerts.push(a.centerFrac)); });
+    return { state, alerts };
+  };
+  assert.deepEqual(run(null, [[t(0.4)], [], [], [t(0.4)], []], 0).alerts, [], "閃一兩下的反光不報");
+  let r = run(null, [[t(0.4)], [], [t(0.41)], [t(0.41)]], 0);
+  assert.deepEqual(r.alerts, [0.41], "中間漏一幀仍然成立，而且只報一次");
+  r = run(r.state, [[t(0.41)], [t(0.41)], [t(0.41)]], 4000);
+  assert.deepEqual(r.alerts, [], "同一深度還在冷卻");
+  // 舊版用 5% 一格記冷卻：0.424 與 0.426 落在不同格，會重複報。
+  assert.deepEqual(run(run(null, [[t(0.424)], [t(0.424)], [t(0.424)]], 0).state, [[t(0.426)], [t(0.426)], [t(0.426)]], 4000).alerts, []);
+  r = run(r.state, [[t(0.41)], [t(0.41)], [t(0.41)]], 9000);
+  assert.deepEqual(r.alerts, [0.41], "冷卻結束後可以再報");
+  assert.deepEqual(run(null, [[t(0.6), t(0.3)], [t(0.6), t(0.3)], [t(0.6), t(0.3)]], 0).alerts, [0.3, 0.6], "同時兩條一次報完，由淺到深");
+  const warm = run(null, [[t(0.5)], [t(0.5)], [t(0.5)]], 0, { muted: true });
+  assert.deepEqual(warm.alerts, []);
+  assert.deepEqual(run(warm.state, [[t(0.5)]], 360).alerts, [0.5], "暖機一結束就能報還在畫面上的魚");
+});
+
+test("水很淺（海底佔掉大半畫面）時，水跟海底不會對調", async () => {
+  const { app } = await loadPage();
+  for (const white of [false, true]) {
+    for (const bottomFrac of [0.2, 0.25, 0.3]) {
+      const r = app.helpers.analyzeFrame(sonarImage({ bottomFrac, white, noise: 10 }), OPTS);
+      assert.ok(r.bottomFrac !== null && Math.abs(r.bottomFrac - bottomFrac) < 0.02, `white=${white} 海底應在 ${bottomFrac}，得到 ${r.bottomFrac}`);
+      assert.equal(r.targets.length, 0);
+    }
+  }
+});
+
+test("水面雜訊很厚時不會把雜訊當成水", async () => {
+  const { app } = await loadPage();
+  const img = sonarImage({ noise: 8 });
+  for (let y = 0; y < img.height * 0.16; y++) for (let x = 0; x < img.width; x++) { const i = (y * img.width + x) * 4; img.data[i] = 230; img.data[i + 1] = 220; img.data[i + 2] = 60; }
+  assert.ok(Math.abs(app.helpers.analyzeFrame(img, OPTS).bottomFrac - 0.75) < 0.01);
+});
+
+test("硬底的二次回波不會讓水深變成兩倍；刻度不是從 0 開始時不套用", async () => {
+  const { app } = await loadPage();
+  const prof = new Array(200).fill(0), strength = new Array(200).fill(5);
+  for (let y = 70; y < 90; y++) { prof[y] = 1; strength[y] = 220; }
+  for (let y = 141; y < 160; y++) { prof[y] = 1; strength[y] = 150; }
+  assert.equal(app.helpers.findBottom(prof, strength), 70);
+  assert.equal(app.helpers.findBottom(prof), 141);
+  for (let y = 70; y < 90; y++) strength[y] = 100;
+  assert.equal(app.helpers.findBottom(prof, strength), 141, "比較弱的那一段是魚群，不是海底");
+});
+
+test("強光把畫面洗淡時，海底與回波仍然抓得到；只有水的畫面不會被放大雜訊", async () => {
+  const { app } = await loadPage();
+  const wash = (img) => { for (let i = 0; i < img.data.length; i += 4) for (let k = 0; k < 3; k++) img.data[i + k] = img.data[i + k] * 0.33 + 118; return img; };
+  const r = app.helpers.analyzeFrame(wash(sonarImage({ white: true, echoes: [{ from: 0.4, to: 0.43 }], noise: 10 })), OPTS);
+  assert.ok(r.bottomFrac !== null && Math.abs(r.bottomFrac - 0.75) < 0.02, `得到 ${r.bottomFrac}`);
+  assert.equal(r.targets.length, 1);
+  const water = app.helpers.analyzeFrame(wash(sonarImage({ white: true, bottomFrac: 1.2, noise: 40 })), OPTS);
+  assert.equal(water.bottomFrac, null);
+  assert.equal(water.targets.length, 0);
+});
+
+test("海底這一幀沒抓到時，回波搜尋仍以剛才的海底為界", async () => {
+  const { app } = await loadPage();
+  const img = sonarImage({ bottomFrac: 1.2, echoes: [{ from: 0.3, to: 0.33 }, { from: 0.8, to: 0.83 }] });
+  assert.equal(app.helpers.analyzeFrame(img, OPTS).targets.length, 2);
+  assert.equal(app.helpers.analyzeFrame(img, { ...OPTS, bottomHint: 0.75 }).targets.length, 1);
+});
+
+test("刻度數字只排除自己的像素，同一深度旁邊的魚仍然抓得到", async () => {
+  const { app } = await loadPage();
+  const { analyzeFrame, updatePixelStatic } = app.helpers;
+  const size = { width: 300, height: 200, noise: 4 };
+  const digit = { from: 0.40, to: 0.43, x0: 0.86, x1: 0.88 };   // 判讀條是 0.82〜0.88
+  let ema = null;
+  const base = sonarImage({ ...size, echoes: [digit] });
+  for (let k = 0; k < 20; k++) { const r = analyzeFrame(base, { ...OPTS, pixelStatic: ema }); ema = updatePixelStatic(ema, base, r.background, r.threshold, 0.12); }
+  assert.equal(analyzeFrame(base, { ...OPTS, pixelStatic: ema }).targets.length, 0, "刻度字本身不報");
+  const fish = sonarImage({ ...size, echoes: [digit, { from: 0.40, to: 0.43, x0: 0.82, x1: 0.845 }] });
+  assert.equal(analyzeFrame(fish, { ...OPTS, pixelStatic: ema }).targets.length, 1, "旁邊的魚要報");
+});
+
+test("螢幕在鏡頭裡平移時追得到位移，畫面沒有邊緣可對時不猜", async () => {
+  const { app } = await loadPage();
+  const { edgeProfiles, estimateShift } = app.helpers;
+  const at = (dx, dy) => inFrame(sonarImage({ width: 200, height: 160, noise: 10 }), { width: 320, height: 280, x: 60 + dx, y: 60 + dy }).img;
+  const box = { x0: 60, y0: 60, x1: 260, y1: 220 };
+  const ref = edgeProfiles(at(0, 0), box, 18);
+  for (const [dx, dy] of [[0, 0], [7, -5], [-12, 11]]) {
+    const s = estimateShift(ref, edgeProfiles(at(dx, dy), box, 36));
+    assert.deepEqual([s.dx, s.dy, s.ok], [dx, dy, true]);
+  }
+  const flat = { width: 320, height: 280, data: new Uint8ClampedArray(320 * 280 * 4).fill(120) };
+  const none = estimateShift(edgeProfiles(flat, box, 18), edgeProfiles(flat, box, 36));
+  assert.deepEqual([none.dx, none.dy, none.ok], [0, 0, false]);
+});
+
+test("方向定了之後要有壓倒性的反證才會換", async () => {
+  const { app } = await loadPage();
+  const { voteDir } = app.helpers;
+  assert.equal(voteDir(null, ["down", "left", "down", "down"]), null);
+  assert.equal(voteDir(null, ["down", "left", "down", "down", "down"]), "down");
+  assert.equal(voteDir("down", ["down", "down", "left", "left", "left", "left", "left"]), "down");
+  assert.equal(voteDir("down", new Array(10).fill("left")), "left");
 });
 
 test("深度換算與語音文字：量程不合理回 null，單位跟著設定", async () => {
