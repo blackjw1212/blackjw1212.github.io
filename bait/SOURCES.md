@@ -188,6 +188,7 @@ davidluo23《福壽釣史》DNS 失敗。
 | X47 | Takahashi 2026《Risky bait: capture experience alters feeding mode toward angling gear in red sea bream》預印本，DOI 10.64898/2026.09.10.750600 | https://doi.org/10.64898/2026.09.10.750600 | 開過 | 2026-11-02 讀 Europe PMC 的摘要（PPR）；未經同儕審查、全文未讀。被釣過的真鯛「continued to approach and feed on the gear but shifted from swallowing to biting」 |
 | X48 | Fujita、Kawai、Shimomura、Umino 2025，Int J Parasitol Parasites Wildl 26:101057，DOI 10.1016/j.ijppaw.2025.101057 | https://doi.org/10.1016/j.ijppaw.2025.101057 | 開過 | 2026-11-02 讀 Europe PMC 全文 XML（PMC12130984）。黑鯛幼魚 100 尾，46 尾被寄生（無豐年蝦 30、有豐年蝦 16），其中 36 尾是在嘗試吃寄生蟲幼體時；寄生率 60% 對 32%，χ² p = 0.00091 |
 | X49 | Pereira、Petrere、Ribeiro-Filho 2008，Braz J Biol 68(4):721–731，DOI 10.1590/s1519-69842008000400006 | https://doi.org/10.1590/s1519-69842008000400006 | 開過 | 2026-11-02 讀 Europe PMC 摘要。巴西水庫 1,027 份釣客訪談，漁獲以慈鯛為主（含尼羅吳郭魚）；三因子 ANCOVA（釣點、餌的種類、季節，共變量為竿數 × 時間）：「only fishing sites and effort determined the captures」 |
+| X50 | Rong、Tang、Zha、Han、Shi、Liu 2020，Mar Environ Res 162:105182，DOI 10.1016/j.marenvres.2020.105182 | https://doi.org/10.1016/j.marenvres.2020.105182 | 開過 | 2026-12-23 讀 Europe PMC 摘要（PMID 33049543），全文不開放。黑鯛，含／不含飼料的洋菜粒，咬取率與吞食率；酸化後下降。摘要沒有單一胺基酸。先前頁面資料寫「黑鯛沒有味覺研究」是錯的 |
 
 這次沒查到的：Yacoob 2001（Nile tilapia 外部味蕾對胺基酸，Wiley／Europe PMC 都沒有摘要）；吳郭魚對任何烘焙香精氣味的研究（PubMed 上的吳郭魚嗅覺研究都是費洛蒙與社會訊號）。
 
