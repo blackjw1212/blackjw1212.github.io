@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   classifyEtf, cleanUnitRatio, cvWindowAmounts, dividendCv, isCoreEtf, sameDividendAmount, splitFactorAfter, splitLikeRatio, srcRank,
+  SAME_CYCLE_DAYS,
 } from "../../scripts/update-etf-feed.mjs";
 
 const readJson = async (rel) => JSON.parse(await readFile(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
@@ -134,6 +135,7 @@ test("etf-feed.json matches the expected schema", async () => {
   // （openapi STOCK_DAY_ALL 當日不發佈）、上櫃 116 檔已是 08-06，整份卻被標成
   // 08-06——那 232 檔掛著它們沒有的日期，00631L 顯示 34.15 而券商是 33.85。
   assert.equal(typeof feed.marketDates, "object", "必須逐市場輸出日期，否則落差無從得知");
+  assert.deepEqual(Object.keys(feed.marketDates).sort(), ["tpex", "twse"], "少一個市場＝那個市場的列掛著別人的日期");
   for (const market of Object.keys(feed.marketDates)) {
     assert.ok(market === "twse" || market === "tpex", `marketDates 只該有 twse/tpex，出現 ${market}`);
     assert.match(feed.marketDates[market], /^\d{4}-\d{2}-\d{2}$/);
@@ -498,7 +500,12 @@ test("holdings expose overseas funds the name cannot reveal", async () => {
 
 test("tax params carry their source and stay internally consistent", async () => {
   const params = await readJson("../../data/tax-params.json");
-  assert.equal(params.rocYear, 115, "115 年度＝2026 年所得，正是模擬對象");
+  // 不可以寫死年度或級距：update-tax-params.mjs 每年元旦會自動換年度，而這個檔是 commit 閘門——
+  // 原本的 assert.equal(rocYear, 115) 會在 2027-01-01 起擋下每一班，整站行情停更
+  const thisYear = new Date().getUTCFullYear() - 1911;
+  assert.ok(Number.isInteger(params.rocYear) && params.rocYear >= 115 && params.rocYear <= thisYear, `年度 ${params.rocYear}`);
+  assert.ok(params.appliesTo.startsWith(`${params.rocYear} 年度`), "說明文字的年度要跟級距同一年");
+  assert.ok(params.manualRocYear <= params.rocYear, "人工欄位要記著核對到哪一年度");
   assert.ok(Array.isArray(params.sources) && params.sources.length, "稅率數字必須附出處");
   assert.ok(params.sources.every((s) => /^https:\/\//.test(s.url)), "出處要是可查證的連結");
 
@@ -507,7 +514,7 @@ test("tax params carry their source and stay internally consistent", async () =>
   assert.equal(ups[ups.length - 1], null, "最高級距不得有上限");
   const finite = ups.slice(0, -1);
   assert.deepEqual(finite, [...finite].sort((a, b) => a - b), "級距上緣必須遞增");
-  assert.deepEqual(finite, [610000, 1380000, 2770000, 5190000]);
+  if (params.rocYear === 115) assert.deepEqual(finite, [610000, 1380000, 2770000, 5190000]);
 
   // 累進差額的定義性檢查：在每個交界點，速算結果必須等於下一級距算出來的同一個數。
   // 這條會擋住「抄錯一個累進差額」——那種錯誤肉眼很難看出來。
@@ -523,8 +530,10 @@ test("tax params carry their source and stay internally consistent", async () =>
     assert.ok(Math.abs(quick(edge) - (edge * next.rate - next.quickDeduction)) < 0.01,
       `級距 ${edge} 的交界處兩式不相等——累進差額抄錯了`);
   }
-  assert.equal(Math.round(quick(610000)), 30500, "對照財政部速算表");
-  assert.equal(Math.round(quick(5190000)), 1126900);
+  if (params.rocYear === 115) {
+    assert.equal(Math.round(quick(610000)), 30500, "對照財政部速算表");
+    assert.equal(Math.round(quick(5190000)), 1126900);
+  }
 
   // note 是下一個要動稅務數字的人唯一會讀到的「哪些欄位歸誰管」。它一度寫著
   // 「只偵測是否過期，永不改寫這裡的稅率」，而腳本其實會在通過 validateBrackets
@@ -551,8 +560,11 @@ test("the inline tax fallback never drifts from data/tax-params.json", async () 
   const block = html.slice(html.indexOf("const TAX_FALLBACK = {"), html.indexOf("let taxParams"));
   assert.ok(block, "找不到內建備援");
 
-  assert.match(block, new RegExp(`rocYear:${params.rocYear}\\b`));
-  for (const band of params.brackets) {
+  // 資料自動換了年度、頁面的備援還是前一年：那是「備援舊了」，不是抄錯，不能因此擋住行情。
+  // 同一年度才逐欄比對；下次改頁面時把 TAX_FALLBACK 換成新年度，比對就會恢復。
+  const fallbackYear = Number((block.match(/rocYear:(\d+)/) || [])[1]);
+  assert.ok(fallbackYear > 0 && fallbackYear <= params.rocYear, "備援的年度不可以比資料檔新");
+  if (fallbackYear === params.rocYear) for (const band of params.brackets) {
     const upTo = band.upTo == null ? "null" : String(band.upTo);
     assert.ok(block.includes(`{upTo:${upTo}, rate:${band.rate}, quickDeduction:${band.quickDeduction}}`),
       `備援缺少級距 upTo=${upTo} rate=${band.rate} quickDeduction=${band.quickDeduction}`);
@@ -646,6 +658,10 @@ test("tax params freshness is detected, never silently guessed", async () => {
   const announced = assessFreshness({ rocYear: 115 }, now, 116);
   assert.equal(announced.stale, true);
   assert.match(announced.reasons.join(""), /已公告 116/);
+  // 級距換了年度、人工欄位沒跟上，要講出來
+  const manual = assessFreshness({ rocYear: 116, manualRocYear: 115 }, new Date("2027-01-02T00:00:00Z"), 116);
+  assert.equal(manual.stale, true);
+  assert.match(manual.reasons.join(""), /只核對到 115 年度/);
   // 缺欄位要當成過期，不可當作通過
   assert.equal(assessFreshness({}, now, 115).stale, true);
 });
@@ -749,7 +765,9 @@ test("ETF premium agrees with the row's own close and NAV", async () => {
   const rows = feed.stocks.filter((row) => isNum(row.nav) && row.nav > 0 && isNum(row.discountPremium));
   assert.ok(rows.length >= 250, `只有 ${rows.length} 列有淨值與折溢價`);
   const off = rows.filter((row) => Math.abs(row.discountPremium - (row.close - row.nav) / row.nav * 100) > 0.5);
-  assert.ok(off.length / rows.length < 0.05,
+  // 門檻原本是 5%：2026-12-17 整個凱基投信（17/360＝4.7%）是前一天的內容，剛好從底下溜過去、
+  // 掛了大半天。引擎現在逐列擋（navMatchesClose），正常應為 0；留 3 列給「最後成交價不等於收盤」
+  assert.ok(off.length <= 3,
     `${off.length}/${rows.length} 列的折溢價與自己的收盤／淨值對不起來（例：${off.slice(0, 5).map((r) => `${r.code} 寫 ${r.discountPremium}%、收盤 ${r.close}／淨值 ${r.nav}`).join("；")}）——淨值是不是別天的快照？`);
 });
 
@@ -884,21 +902,29 @@ test("a fund whose unit basis is unconfirmed publishes no dividend figures", asy
   assert.equal(flagged, broken.some(([code]) => byCode.has(code)), "errors[] 與存檔裡的斷點要說同一件事");
 });
 
-// 定義性檢查：一筆配息只能在窗口裡算一次，而且頻率說的次數要跟實際筆數合得起來。
-// 窗口左端原本是「含」的，同一天除息的基金在週年當天會多算一筆（00971 印過 12.96%）。
-test("the trailing-12-month yield never holds two events a full year apart", async () => {
+// 2026-12-23：櫃買端點回 525，沿用的 858 檔上櫃股沒有日期可標，tradeDate 變成上市的那一天。
+test("market-feed names the close date of both markets and is dated to the older one", async () => {
+  const feed = await readJson("../../data/market-feed.json");
+  assert.deepEqual(Object.keys(feed.marketDates || {}).sort(), ["tpex", "twse"], "marketDates 兩個市場都要有");
+  assert.equal(feed.tradeDate, Object.values(feed.marketDates).sort()[0]);
+});
+
+// 同一次配息（去年與今年）不可以同時算進近 12 個月：年配會變兩倍、季配變五次。
+test("no trailing-12-month yield counts the same dividend cycle twice", async () => {
   const feed = await readJson("../../data/etf-feed.json");
   const history = await readJson("../../data/etf-div-history.json");
   let checked = 0;
   for (const row of feed.stocks) {
-    if (row.yield == null || !row.dps) continue;
-    const entry = history.stocks[row.code];
-    const from = new Date(row.date + "T00:00:00Z");
-    from.setUTCFullYear(from.getUTCFullYear() - 1);
-    const minIso = from.toISOString().slice(0, 10);
-    const inside = Object.keys(entry.events).filter((ex) => ex > minIso && ex <= row.date);
-    assert.equal(row.dps.length, inside.length, `${row.code}: 近 12 個月是 ${inside.length} 次除息，feed 算了 ${row.dps.length} 次`);
-    checked += 1;
+    if (!Array.isArray(row.dps) || !row.dps.length) continue;
+    const ex = Object.keys(history.stocks[row.code].events).filter((d) => d <= row.date).sort();   // 兩市場換日不同步時，上市列可能比 tradeDate 新一天
+    const latest = Date.parse(ex[ex.length - 1]);
+    const cycle = ex.filter((d) => (latest - Date.parse(d)) / 86400000 < SAME_CYCLE_DAYS);
+    assert.ok(row.dps.length <= cycle.length, `${row.code}: 算了 ${row.dps.length} 次配息，最近一輪只有 ${cycle.length} 次`);
+    if (row.yield != null) {
+      const total = row.dps.reduce((sum, e) => sum + e.a, 0);
+      assert.ok(Math.abs(row.yield - total / row.close * 100) < 0.02, `${row.code}: 殖利率 ${row.yield} 與配息合計 ${total}／收盤 ${row.close} 對不上`);
+      checked += 1;
+    }
   }
-  assert.ok(checked > 100, `只驗到 ${checked} 檔`);
+  assert.ok(checked > 100);
 });

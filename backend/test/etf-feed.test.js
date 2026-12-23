@@ -963,3 +963,54 @@ test("a seasonal half-year payer and a bimonthly payer are named for what they a
   // 00881：半年配、但年底那次提前，窗內有三筆
   assert.equal(deriveDividend(events(["2025-08-18", "2026-01-20", "2026-08-18", "2026-12-16"]), "2024-11-26", "2026-12-22").frequency, "半年配");
 });
+
+// ── 2026-12-23 審查 ─────────────────────────────────────────────────────────
+test("last year's payment of the same cycle is not added to this year's", async () => {
+  const { deriveDividend: derive } = await import("../../scripts/update-etf-feed.mjs");
+  const ev = (dps) => ({ pay: "2026-12-16", dps, src: "exright-result" });
+  // 0051 實例：去年 11-21 配 3 元、今年提前到 11-20 配 4.5 元
+  const annual = derive({ coverFrom: "2024-11-18", events: { "2025-11-21": ev(3), "2026-11-20": ev(4.5) } }, null, "2026-11-20");
+  assert.equal(annual.totalDps, 4.5);
+  assert.equal(annual.frequency, "年配", "被排除的上一筆仍然用來認出年配");
+  // 剛好滿一年的同一天（00836B 2026-12-23）
+  const quarterly = derive({ coverFrom: "2024-01-01", events: { "2025-12-23": ev(0.5), "2026-03-23": ev(0.5), "2026-06-23": ev(0.5), "2026-09-23": ev(0.5), "2026-12-23": ev(0.5) } }, null, "2026-12-23");
+  assert.equal(quarterly.count, 4);
+  assert.equal(quarterly.frequency, "季配");
+  // 還沒輪到今年這一次時，去年那次照算
+  const waiting = derive({ coverFrom: "2024-01-01", events: { "2025-12-23": ev(0.5), "2026-03-23": ev(0.5), "2026-06-23": ev(0.5), "2026-09-23": ev(0.5) } }, null, "2026-12-22");
+  assert.equal(waiting.count, 4);
+});
+
+test("a snapshot dated today but holding yesterday's price is not used", async () => {
+  const { navMatchesClose: ok } = await import("../../scripts/update-etf-feed.mjs");
+  assert.equal(ok({ nav: 12.71, price: 12.75 }, 13.22), false, "009816 在 2026-12-17");
+  assert.equal(ok({ nav: 23.78, price: 23.81 }, 23.81), true);
+  assert.equal(ok({ nav: 23.78, price: null }, 23.81), true, "沒有市價就沒得比，不擋");
+});
+
+test("rows carried over from the previous run keep their own date", async () => {
+  const { preserveEtfMarketRows: keep } = await import("../../scripts/update-etf-feed.mjs");
+  const prev = Array.from({ length: 20 }, (_, i) => ({ code: "0067" + i + "B", name: "x", market: "tpex", close: 30, date: "2026-12-22" }));
+  const out = keep(prev, [], "tpex");
+  assert.equal(out.preserved, true);
+  assert.ok(out.rows.every((r) => r.date === "2026-12-22"));
+  const { preservedMarketDate } = await import("../../scripts/update-market-feed.mjs");
+  assert.equal(preservedMarketDate({ preserved: true, rows: [{ code: "5904" }] }, "2026-12-22"), "2026-12-22");
+  assert.equal(preservedMarketDate({ preserved: true, rows: [{ code: "5904" }] }, undefined), null);
+});
+
+test("an official correction replaces the amount first published", async () => {
+  const { accumulateDivHistory: acc } = await import("../../scripts/update-etf-feed.mjs");
+  const base = () => ({ stocks: { "00980A": { lastSeen: "2026-12-23", events: { "2026-11-17": { pay: "2026-12-11", dps: 0.0007 } } } } });
+  const fixed = acc(base(), [{ code: "00980A", ex: "2026-11-17", pay: "2026-12-11", dps: 0.688 }], ["00980A"], "2026-12-23");
+  assert.deepEqual(fixed.stocks["00980A"].events["2026-11-17"], { pay: "2026-12-11", dps: 0.688 });
+  // 公告還沒更正時，實際除息的結果表就足以改掉它；發放日留公告的
+  const byResult = acc(base(), [{ code: "00980A", ex: "2026-11-17", pay: "2026-12-10", dps: 0.688, payEstimated: true, src: "exright-result" }], ["00980A"], "2026-12-23");
+  assert.deepEqual(byResult.stocks["00980A"].events["2026-11-17"], { pay: "2026-12-11", dps: 0.688 });
+  assert.equal(byResult.conflicts[0].verdict, "corrected");
+  // 換算過的事件：原始金額相同就不算更正
+  const split = { stocks: { "0053": { lastSeen: "2026-12-23", splits: [{ date: "2026-12-08", ratio: 8, src: "TWTCAU" }], events: { "2026-11-20": { pay: "2026-12-14", dps: 0.4, officialDps: 3.2 } } } } };
+  const same = acc(split, [{ code: "0053", ex: "2026-11-20", pay: "2026-12-14", dps: 3.2 }], ["0053"], "2026-12-23");
+  assert.equal(same.conflicts.length, 0);
+  assert.equal(same.stocks["0053"].events["2026-11-20"].dps, 0.4);
+});

@@ -203,6 +203,22 @@ async function readJson(fileUrl, fallback) {
   }
 }
 
+// 官方分割紀錄（etf-div-history.json 的 splits）解釋得了這個跳動嗎？回傳價格要乘的係數。
+// 光看價格比貼不貼近乾淨比例，會漏掉「分割當天剛好大漲大跌」：0053 於 2026-12-08 1 拆 8、
+// 同一天跌 7%，價格比 0.1162 不是 0.125，整檔被判成「無法解釋的跳動」、報酬欄全空。
+// 有官方比例時改問：扣掉分割之後，剩下的是不是一個合法的單日漲跌。
+// Yahoo 標的日期與恢復買賣日差過 9 天（0052：11-17 對 11-26），所以容許前後 14 天。
+const SPLIT_DATE_SLACK_DAYS = 14;
+export function knownSplitFactor(step, date, splits, band = STEP_BANDS.normal) {
+  for (const split of Array.isArray(splits) ? splits : []) {
+    if (!split || !(split.ratio > 0)) continue;
+    if (Math.abs(Date.parse(split.date) - Date.parse(date)) / 86400000 > SPLIT_DATE_SLACK_DAYS) continue;
+    const residual = step * split.ratio;
+    if (residual >= band.lo && residual <= band.hi) return 1 / split.ratio;
+  }
+  return null;
+}
+
 // 回傳 {from,to,spanDays,priceReturn1y,totalReturn1y?,splitsApplied} 或
 // {skip:"原因"}。校正方式：偵測到分割後，把該點之前的所有價格乘上分割比例，
 // 讓整段序列回到同一個股數基準；raw 與 adj 套用同一組係數。
@@ -252,9 +268,7 @@ export function yahooReturns(payload, options) {
     if (step < band.lo || step > band.hi) {
       // 官方分割紀錄優先：分割日當天自己也會漲跌，0053 在 2026-12-08 1 拆 8、
       // 當天跌 7%，比值 0.1162 不貼近 1/8 也不貼近 1/9，光看價格認不出來。
-      const official = splits.find((s) => Math.abs(dayDiff(s.date, points[i].date)) <= 3
-        && step * s.ratio >= WIDE_BAND.lo && step * s.ratio <= WIDE_BAND.hi);
-      const snapped = official ? 1 / official.ratio : snapSplitRatio(step);
+      const snapped = knownSplitFactor(step, points[i].date, splits, noLimit ? WIDE_BAND : band) || snapSplitRatio(step);
       // 隔天就彈回原位的不是行情是壞報價（實測 009828 2026-11-24）；真的崩跌不會隔天剛好回到原點
       const reverts = (i + 1 < points.length && Math.abs(points[i + 1].raw / points[i - 1].raw - 1) < SPIKE_REVERT)
         || (i >= 2 && Math.abs(points[i].raw / points[i - 2].raw - 1) < SPIKE_REVERT);

@@ -345,6 +345,11 @@ export function carryShareBasis(previous, row, adjusted) {
 }
 
 // 保留策略：新抓列數 < 前次 50% 視為上游劣化，沿用前次快照列。
+// 這個市場的收盤日：新抓到的看列上的日期，沿用的看前一班記下的日期
+export function preservedMarketDate(result, previousDate) {
+  return result.preserved ? (previousDate || null) : marketDateOf(result.rows);
+}
+
 export function preserveMarketRows(previousStocks, fetchedRows) {
   const prev = Array.isArray(previousStocks) ? previousStocks : [];
   if (fetchedRows.length >= Math.max(50, prev.length * 0.5)) {
@@ -480,15 +485,6 @@ export function derive52w(accEntry) {
   return { hi52: roundNumber(hi, 2), lo52: roundNumber(lo, 2), months };
 }
 
-// 沿用前一班的列已經沒有逐列日期（寫檔時刪掉了），日期要跟著一起沿用。少了它，
-// 上櫃斷線那班的 tradeDate 會標成上市的新日期，而下一班也看不出上櫃跳過了哪一天
-// （missed-days.mjs 比的就是這個日期）。實測 2026-12-23 派工那班就是這樣。
-export function closingDate(kept, previousFeed, market) {
-  if (!kept.preserved) return marketDateOf(kept.rows);
-  const previous = previousFeed || {};
-  return (previous.marketDates && previous.marketDates[market]) || previous.tradeDate || null;
-}
-
 async function readJsonOr(fileUrl, fallback) {
   try {
     return JSON.parse(await readFile(fileUrl, "utf8"));
@@ -610,8 +606,12 @@ async function main() {
   // 而 errors 是空的。改為取兩市場的最小值（「這份清單至少完整到這一天」），
   // 並把各市場日期一起輸出，讓畫面能誠實說明落差。
   const marketDates = {};
-  const twseDate = closingDate(twse, previousFeed, "twse");
-  const tpexDate = closingDate(tpex, previousFeed, "tpex");
+  // 沿用前一班的列不帶日期（列上沒有這個欄位），要用前一班記下的市場日期。2026-12-23 櫃買端點
+  // 回 525 那班漏了這一步：marketDates 沒有 tpex、tradeDate 取到上市的 12-23，
+  // 858 檔上櫃股掛著 12-23 的日期、印的是 12-22 的收盤。
+  const prevDates = (previousFeed.marketDates && typeof previousFeed.marketDates === "object") ? previousFeed.marketDates : {};
+  const twseDate = preservedMarketDate(twse, prevDates.twse || previousFeed.tradeDate);
+  const tpexDate = preservedMarketDate(tpex, prevDates.tpex || previousFeed.tradeDate);
   if (twseDate) marketDates.twse = twseDate;
   if (tpexDate) marketDates.tpex = tpexDate;
   const known = [twseDate, tpexDate].filter(Boolean).sort();

@@ -399,6 +399,16 @@ export function navForRow(snapshot, rowDate) {
   return snapshot;
 }
 
+// 日期對、內容卻是前一天的快照。2026-12-17 整個凱基投信（17 檔）就是這樣：MIS 那幾列的日期
+// 已經是 12-17，市價與淨值還停在 12-16——009816 收盤 13.22、快照淨值 12.71，畫面寫溢價 0.31%，
+// 同一列自己算是 4.01%。快照裡的市價跟這一列的收盤對不上，就代表整筆不是同一天的，不採用。
+// 用折溢價的差（百分點）量，跟資料檔閘門同一把尺。
+export const NAV_CLOSE_TOLERANCE_PP = 0.5;
+export function navMatchesClose(snapshot, close) {
+  if (!snapshot || !(snapshot.nav > 0) || !(snapshot.price > 0) || !(close > 0)) return true;
+  return Math.abs(snapshot.price - close) / snapshot.nav * 100 <= NAV_CLOSE_TOLERANCE_PP;
+}
+
 // 同一次配息在不同來源之間可能差 1 天，只比對完全相同的日期會把同一筆算兩次
 // （實測 00917 官方 01-19 / Yahoo 01-20，3.5 元灌成 7 元、殖利率爆成 29.66%）。
 // 合法 ETF 不可能 7 天內配息兩次，故以 ±7 天視為同一事件。
@@ -611,6 +621,7 @@ export function accumulateDivHistory(history, events, universeCodes, tradeDate, 
   // 分割先記（判金額衝突時要用），事件併完再記一次（這一輪才第一次有配息紀錄的基金）
   const splitsRecorded = recordSplits(store, splitEvents);
   let earliest = acc.start || null;
+  const conflicts = [];
   const pending = [];    // 金額對不上第三方的，等整批看完再判
   const agreedFrom = {}; // code → 這一輪「官方與第三方對得上」的最早除息日
   for (const event of events) {
@@ -623,7 +634,17 @@ export function accumulateDivHistory(history, events, universeCodes, tradeDate, 
     const nearby = findNearbyEx(entry.events, event.ex);
     if (nearby) {
       const existing = entry.events[nearby];
-      if (srcRank(incoming) > srcRank(existing)) {
+      // 官方自己更正過的金額要跟著改。00980A 2026-11-17：公告剛出來時登成 0.0007，之後證交所
+      // 改成 0.688，而「同等級以先到為準」把錯字永久留住（殖利率 9.42%，應為 13.8%）。
+      // 兩種情況採用新進來的：同一個來源的同一天（它自己更正了）；或除息「結果表」對「公告」
+      // ——結果表是實際拿去算參考價的金額，兩者不符時以它為準，發放日仍用公告的。
+      if (nearby === event.ex && srcRank(existing) >= 2 && !sameDividendAmount(incoming.dps, existing.officialDps ?? existing.dps)
+        && ((incoming.src || "") === (existing.src || "") || incoming.src === "exright-result")) {
+        conflicts.push({ code: event.code, ex: event.ex, official: incoming.dps, stored: existing.officialDps ?? existing.dps, verdict: "corrected" });
+        existing.dps = incoming.dps;
+        delete existing.officialDps; // applySplits 會從新的原始金額重新換算
+        if (srcRank(incoming) >= srcRank(existing)) existing.pay = incoming.pay;
+      } else if (srcRank(incoming) > srcRank(existing)) {
         if (srcRank(existing) === 1 && !sameDividendAmount(incoming.dps, existing.dps)) {
           pending.push({ code: event.code, ex: event.ex, incoming });
         } else {
@@ -637,7 +658,6 @@ export function accumulateDivHistory(history, events, universeCodes, tradeDate, 
     }
     if (!earliest || event.ex < earliest) earliest = event.ex; // 覆蓋起點取最早事件，不是累積檔建立日
   }
-  const conflicts = [];
   for (const item of pending) {
     const entry = store[item.code];
     const nearby = findNearbyEx(entry.events, item.ex);
@@ -698,6 +718,11 @@ export function coverageStart(entry) {
 // 年配的兩次除息相隔大約一年，除息日每年會前後挪幾週。
 export const ANNUAL_GAP_MIN_DAYS = 300;
 export const ANNUAL_GAP_MAX_DAYS = 430;
+// 同一個配息週期只算一次。除息日每年會前後挪幾天，「近 12 個月」的窗口裡因此可能同時有
+// 去年與今年的**同一次**配息：年配的殖利率當場變兩倍、季配變成五次。實測 2026-11-20 0051
+// 2.55% → 7.08%（11-21 的 3 元與 11-20 的 4.5 元都算進去）、三天後才掉回 4.21%；
+// 2026-12-23 同一天就有 5 檔。距最近一次除息滿 350 天的就是上一輪的同一次，不算。
+export const SAME_CYCLE_DAYS = 350;
 
 // 除息日序列 → 頻率。三段以上取中位數（不被改制前後的一段帶走）；只有兩段時中位數
 // 等於挑其中一段，季節性的半年配（124／240 天）會被挑錯，所以取平均。
@@ -726,13 +751,15 @@ export function deriveDividend(entry, historyStart, tradeDate) {
     .filter(([ex]) => ex > minIso && ex <= tradeDate)
     .sort(([a], [b]) => a.localeCompare(b));
   if (!events.length) return null;
+  const sameCycle = addDays(events[events.length - 1][0], -SAME_CYCLE_DAYS);
+  while (events[0][0] <= sameCycle) events.shift();
 
   const dps = events.map(([, e]) => ({ m: Number(String(e.pay).slice(5, 7)), a: e.dps }));
   const total = roundNumber(events.reduce((sum, [, e]) => sum + e.dps, 0), 4);
   const count = events.length;
   // 頻率用事件「間距」推，不用筆數——歷史窗不足 12 個月時筆數會把季配誤判成半年配
   let frequency = null;
-  const prior = Object.keys(entry.events).filter((ex) => ex <= minIso).sort().pop();
+  const prior = Object.keys(entry.events).filter((ex) => ex < events[0][0]).sort().pop();
   if (count >= 2) {
     // 間距要**連窗外最近那一筆**一起看。半年配不一定剛好隔六個月：006208 是 7 月與 11 月，
     // 窗內兩筆只隔 124 天，單看窗內會印成「季配」——往前接到去年 11 月，兩段是 240 與 124 天。
@@ -855,7 +882,10 @@ export function classifyEtf(code, name) {
 export function preserveEtfMarketRows(previousStocks, fetchedRows, market) {
   const prev = (Array.isArray(previousStocks) ? previousStocks : [])
     .filter((row) => row && row.market === market)
-    .map((row) => ({ code: row.code, name: row.name, market: row.market, close: row.close, change: row.change, volume: row.volume }));
+    .map((row) => ({ code: row.code, name: row.name, market: row.market, close: row.close, change: row.change, volume: row.volume,
+      // 日期一定要跟著沿用：少了它，這一列就成了「不知道哪天的收盤」，marketDates 會漏掉整個市場，
+      // navForRow 也因為沒有日期可比而放行別天的淨值
+      ...(row.date ? { date: row.date } : {}) }));
   const fetched = Array.isArray(fetchedRows) ? fetchedRows : [];
   if (fetched.length >= Math.max(5, prev.length * 0.5)) return { rows: fetched, preserved: false };
   if (!prev.length) return { rows: fetched, preserved: false };
@@ -1074,7 +1104,7 @@ async function main() {
   // 就會直接影響畫面上的殖利率，要讓畫面說得出來；更早的只影響配息穩定度，留在 log。
   const yieldFloor = addDays(tradeDate, -366);
   for (const c of history.conflicts || []) {
-    console.log(`dividends: ${c.code}@${c.ex} official ${c.official} vs third-party ${c.stored} → ${c.verdict === "official" ? "took the official amount" : "kept the stored amount (looks like a unit split; recorded as officialDps)"}`);
+    console.log(`dividends: ${c.code}@${c.ex} official ${c.official} vs third-party ${c.stored} → ${c.verdict !== "kept" ? "took the official amount" : "kept the stored amount (looks like a unit split; recorded as officialDps)"}`);
     if (c.verdict === "kept" && c.ex >= yieldFloor) {
       errors.push({ source: "dividend-amount-conflict", message: `${c.code}@${c.ex}: official ${c.official} vs stored ${c.stored}; kept the stored amount, the yield for this fund needs a look` });
     }
@@ -1116,13 +1146,15 @@ async function main() {
   let navPreserved = 0;
   let navOtherDay = 0;
   let navOtherDayKept = 0;
+  const navStaleContent = [];
   for (const row of rows) {
     const curated = staticEtfs[row.code] || {};
     row.type = curated.type || classifyEtf(row.code, row.name);
     const snapshot = navMap[row.code];
     if (snapshot && snapshot.units != null && snapshot.nav != null) row.aum = roundNumber(snapshot.units * snapshot.nav / 1e8, 2); // 億
-    const nav = navForRow(snapshot, row.date);
+    let nav = navForRow(snapshot, row.date);
     if (snapshot && !nav) navOtherDay += 1;
+    if (nav && !navMatchesClose(nav, row.close)) { navStaleContent.push(row.code); nav = null; }
     if (nav) {
       row.nav = nav.nav;
       // 折溢價用 MIS 同一快照的市價/淨值對（天生同時刻）；bulk close 常落後一日不可混用。
@@ -1231,6 +1263,7 @@ async function main() {
   if (premiumMismatch) errors.push({ source: "premium-sanity", message: `${premiumMismatch} row(s) premium mismatch >${PREMIUM_SANITY_PP}pp vs MIS official; column suppressed` });
   // 快照日與收盤日不同是每天下午那班的常態（上櫃收盤還沒換日），不算錯誤，但要留下紀錄
   if (navOtherDay) console.log(`nav: MIS snapshot is from another day than the close for ${navOtherDay} row(s); kept ${navOtherDayKept} same-day value(s) from the previous run`);
+  if (navStaleContent.length) errors.push({ source: "nav-stale-content", message: `MIS price does not match the close for ${navStaleContent.length} row(s), NAV/premium withheld: ${navStaleContent.slice(0, 20).join(", ")}` });
   if (navPreserved) errors.push({ source: "feed-preservation", message: `kept previous nav/premium/aum for ${navPreserved} column value(s)` });
 
   // 前端的曝險引擎要逐檔查「成分股 → 產業」。整份 industry-map（1,998 檔）

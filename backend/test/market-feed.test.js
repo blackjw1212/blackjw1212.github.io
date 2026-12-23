@@ -19,7 +19,6 @@ import {
   shareEventsByCode,
   shareBasisFlag,
   shareEventUnadjusted,
-  closingDate,
   carryShareBasis,
   SHARE_EVENT_MIN,
 } from "../../scripts/update-market-feed.mjs";
@@ -495,11 +494,4 @@ test("carryShareBasis keeps only fields that still have a number and a live even
   assert.equal(carryShareBasis(previous, { code: "6669", pe: 14.8, dividendYield: 9.78 }, {}), null);
   assert.equal(carryShareBasis(previous, { code: "6669", pe: 14.8, dividendYield: 0 }, adjusted).dividendYield, undefined, "殖利率 0 沒有可標的");
   assert.equal(carryShareBasis(null, { code: "6669" }, adjusted), null);
-});
-
-test("rows carried over from the last run carry their date with them", () => {
-  const previous = { tradeDate: "2026-12-22", marketDates: { twse: "2026-12-23", tpex: "2026-12-22" } };
-  assert.equal(closingDate({ preserved: true, rows: [{ code: "8299" }] }, previous, "tpex"), "2026-12-22");
-  assert.equal(closingDate({ preserved: true, rows: [] }, { tradeDate: "2026-12-22" }, "tpex"), "2026-12-22", "前一班也缺就用整份的日期");
-  assert.equal(closingDate({ preserved: false, rows: [{ code: "2330", date: "2026-12-23" }] }, previous, "twse"), "2026-12-23");
 });
