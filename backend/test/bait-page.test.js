@@ -866,8 +866,9 @@ test("預設配方更正：黑格 A 撒加玉米碎送得到已存過的裝置�
   // 備註多兩代：2026-09-25 來源核對改了出處標注、2026-10-07 去掉跟組成列與證據等級重複的句子（組成都沒變）；
   // 2026-10-08 改成 150 g 時水量跟著減半；2026-10-11 水量改成照原料特性估、從 75 ml 分次加；
   // 2026-11-02 證據等級不在頁面上顯示，拿掉「出處見證據等級」與來源編號；
-  // 同日複查：「沒有來源給過」是錯的（蝦粉：麵粉跟日本教學頁同比例），改寫
-  assert.equal(pasteFixes.filter((f) => f.field === "notes").length, 8);
+  // 同日複查：「沒有來源給過」是錯的（蝦粉：麵粉跟日本教學頁同比例），改寫；
+  // 2026-12-23 重開原文：小麥粉是 700～800 g 的範圍，「數字相同」改成「在範圍內」
+  assert.equal(pasteFixes.filter((f) => f.field === "notes").length, 9);
   const pasteOf = (state) => state.recipes.find((r) => r.id === PASTE);
   for (const gen of generations) {
     const oldPaste = plain(h.sanitizeState(seed));
@@ -1972,4 +1973,14 @@ test("每一杯都寫得出用幾次或何時倒掉，單次秤量跟整杯同�
   assert.match(html, /用剩的溶液密封冷藏、儘快用完；混濁、長白色東西或有怪味就整杯倒掉/);
   // 同樣只有摘要的兩樣，證據等級要一致
   for (const name of ["D-山梨醇", "L-纈胺酸"]) assert.equal(tilapia.evidence.find((e) => e.claim.includes(name + "讓")).grade, "claimed", name);
+});
+
+test("黑鯛有一篇本種味覺攝食研究，但沒有測單一胺基酸", async () => {
+  const { app } = await loadPage();
+  const bream = plain(app.helpers.ADDITIVES).find((a) => a.species === "黑鯛");
+  const e = bream.evidence.find((x) => x.sources.includes("X50"));
+  assert.equal(e.grade, "claimed", "只讀到摘要，不能標成已證實");
+  assert.match(e.text, /只讀到摘要/);
+  assert.match(e.text, /沒有提到測任何單一胺基酸/);
+  assert.doesNotMatch(JSON.stringify(bream), /黑鯛沒有味覺研究/);
 });
