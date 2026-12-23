@@ -480,6 +480,15 @@ export function derive52w(accEntry) {
   return { hi52: roundNumber(hi, 2), lo52: roundNumber(lo, 2), months };
 }
 
+// 沿用前一班的列已經沒有逐列日期（寫檔時刪掉了），日期要跟著一起沿用。少了它，
+// 上櫃斷線那班的 tradeDate 會標成上市的新日期，而下一班也看不出上櫃跳過了哪一天
+// （missed-days.mjs 比的就是這個日期）。實測 2026-12-23 派工那班就是這樣。
+export function closingDate(kept, previousFeed, market) {
+  if (!kept.preserved) return marketDateOf(kept.rows);
+  const previous = previousFeed || {};
+  return (previous.marketDates && previous.marketDates[market]) || previous.tradeDate || null;
+}
+
 async function readJsonOr(fileUrl, fallback) {
   try {
     return JSON.parse(await readFile(fileUrl, "utf8"));
@@ -601,8 +610,8 @@ async function main() {
   // 而 errors 是空的。改為取兩市場的最小值（「這份清單至少完整到這一天」），
   // 並把各市場日期一起輸出，讓畫面能誠實說明落差。
   const marketDates = {};
-  const twseDate = marketDateOf(twse.rows);
-  const tpexDate = marketDateOf(tpex.rows);
+  const twseDate = closingDate(twse, previousFeed, "twse");
+  const tpexDate = closingDate(tpex, previousFeed, "tpex");
   if (twseDate) marketDates.twse = twseDate;
   if (tpexDate) marketDates.tpex = tpexDate;
   const known = [twseDate, tpexDate].filter(Boolean).sort();
