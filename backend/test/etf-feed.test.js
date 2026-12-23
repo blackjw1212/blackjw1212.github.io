@@ -958,6 +958,8 @@ test("a seasonal half-year payer and a bimonthly payer are named for what they a
   assert.equal(deriveDividend(events(["2025-07-16", "2025-11-18", "2026-07-16", "2026-11-17"]), "2024-11-26", "2026-12-22").frequency, "半年配");
   // 00907：每兩個月一次
   assert.equal(deriveDividend(events(["2025-10-23", "2025-12-23", "2026-02-25", "2026-04-23", "2026-06-24", "2026-08-25", "2026-10-27"]), "2024-11-26", "2026-12-22").frequency, "雙月配");
+  // 00770：原本一年一次、今年起兩次。窗內已有兩筆，不能說是年配
+  assert.equal(deriveDividend(events(["2025-01-17", "2026-01-20", "2026-09-16"]), "2024-11-26", "2026-12-22").frequency, "半年配");
   // 00881：半年配、但年底那次提前，窗內有三筆
   assert.equal(deriveDividend(events(["2025-08-18", "2026-01-20", "2026-08-18", "2026-12-16"]), "2024-11-26", "2026-12-22").frequency, "半年配");
 });

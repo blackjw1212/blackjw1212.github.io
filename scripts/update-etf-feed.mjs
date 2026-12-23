@@ -740,6 +740,8 @@ export function deriveDividend(entry, historyStart, tradeDate) {
     const dates = events.map(([ex]) => ex);
     if (prior && (new Date(dates[0]) - new Date(prior)) / 86400000 <= ANNUAL_GAP_MAX_DAYS) dates.unshift(prior);
     frequency = frequencyOf(dates);
+    // 一年內已經配了兩次以上，就不會是年配（00770 從年配改成一年兩次，平均間距仍有 303 天）
+    if (frequency === "年配") frequency = "半年配";
   } else {
     // 近 12 個月只有一筆：年配的基金永遠落在這裡（兩筆相隔一年，窗內最多一筆），
     // 上面那條「年配」分支實際上走不到，頻率欄一律印成「—」。存檔留了 25 個月，
