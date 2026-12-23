@@ -940,6 +940,30 @@ test("a price break with no split on record withholds the fund's dividend figure
   assert.equal(mod.trackBasisBreak(e4, prev, row, "2026-12-05"), false);
 });
 
+test("an ex-date exactly one year ago has left the trailing window", () => {
+  // 00971 野村美國研發龍頭：2025-12-16 與 2026-12-16 同一天除息
+  const entry = { events: {
+    "2025-12-16": { pay: "2026-01-13", dps: 1 },
+    "2026-12-16": { pay: "2027-01-13", dps: 1 },
+  } };
+  const out = deriveDividend(entry, "2024-11-26", "2026-12-16");
+  assert.equal(out.count, 1, "去年今天那一筆已經滿一年，不能跟今天這筆一起算");
+  assert.equal(out.totalDps, 1);
+  assert.equal(out.frequency, "年配");
+});
+
+test("a seasonal half-year payer and a bimonthly payer are named for what they are", () => {
+  const events = (dates) => ({ events: Object.fromEntries(dates.map((d) => [d, { pay: d, dps: 1 }])) });
+  // 006208：7 月與 11 月，窗內只隔 124 天
+  assert.equal(deriveDividend(events(["2025-07-16", "2025-11-18", "2026-07-16", "2026-11-17"]), "2024-11-26", "2026-12-22").frequency, "半年配");
+  // 00907：每兩個月一次
+  assert.equal(deriveDividend(events(["2025-10-23", "2025-12-23", "2026-02-25", "2026-04-23", "2026-06-24", "2026-08-25", "2026-10-27"]), "2024-11-26", "2026-12-22").frequency, "雙月配");
+  // 00770：原本一年一次、今年起兩次。窗內已有兩筆，不能說是年配
+  assert.equal(deriveDividend(events(["2025-01-17", "2026-01-20", "2026-09-16"]), "2024-11-26", "2026-12-22").frequency, "半年配");
+  // 00881：半年配、但年底那次提前，窗內有三筆
+  assert.equal(deriveDividend(events(["2025-08-18", "2026-01-20", "2026-08-18", "2026-12-16"]), "2024-11-26", "2026-12-22").frequency, "半年配");
+});
+
 // ── 2026-12-23 審查 ─────────────────────────────────────────────────────────
 test("last year's payment of the same cycle is not added to this year's", async () => {
   const { deriveDividend: derive } = await import("../../scripts/update-etf-feed.mjs");

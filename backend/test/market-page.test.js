@@ -3226,3 +3226,16 @@ test("clicking the after-tax dividend goal computes right away, then switches to
   assert.doesNotMatch(result(), /等同「最高配息」/, "填了年薪就改算稅後");
   assert.match(result(), /<b>稅後年配息<\/b><span class="pos">[\d,]+/);
 });
+
+// 說明文字裡的實例要從當期 feed 算。寫死的那版停在 8 月，到 12 月仍說是「去年」。
+test("worked examples in the copy come from the feed, or are left out", async () => {
+  const { app, html } = await loadMarket(async () => okResponse(marketFeed()));
+  const rows = [
+    { code: "00631L", priceReturn1y: 60.5, volatility1y: 58.2, maxDrawdown1y: -48.7 },
+    { code: "0050", priceReturn1y: 40.1, volatility1y: 28.9, maxDrawdown1y: -26.3, maxDrawdown5y: -36.4 },
+  ];
+  assert.match(app.helpers.leverageExample(rows), /00631L \+60\.5%.*0050 \+40\.1%.*58% 對 29%.*-48\.7% 對 -26\.3%/);
+  assert.equal(app.helpers.leverageExample([rows[1]]), "", "缺一檔就不講，不拿舊數字頂替");
+  assert.match(app.helpers.periodExample(rows), /-26\.3%，五年是 -36\.4%/);
+  assert.doesNotMatch(html, /\+208\.9%、|\+102\.5%，/, "不可以再把某一天的報酬寫死在文案裡");
+});

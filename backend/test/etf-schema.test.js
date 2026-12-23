@@ -332,7 +332,7 @@ test("derived fields agree with the pipeline's own formulas", async () => {
       assert.equal(row.dividendCv, undefined, `${row.code}: 單位還沒對齊，不該有配息穩定度`);
       continue;
     }
-    const expectedCv = dividendCv(cvWindowAmounts(history.stocks[row.code], feed.tradeDate));
+    const expectedCv = dividendCv(cvWindowAmounts(history.stocks[row.code], row.date));
     if (expectedCv == null) {
       assert.equal(row.dividendCv, undefined, `${row.code}: cv must be absent when it cannot be computed`);
     } else {
@@ -340,7 +340,7 @@ test("derived fields agree with the pipeline's own formulas", async () => {
       checkedCv += 1;
     }
     // 波動度必須真的用比殖利率更長的窗，否則這次改動等於沒生效
-    const window = cvWindowAmounts(history.stocks[row.code], feed.tradeDate);
+    const window = cvWindowAmounts(history.stocks[row.code], row.date);
     if (row.dps && row.dps.length) {
       assert.ok(window.length >= row.dps.length, `${row.code}: CV 窗不得短於 dps 窗`);
     }
@@ -916,7 +916,7 @@ test("no trailing-12-month yield counts the same dividend cycle twice", async ()
   let checked = 0;
   for (const row of feed.stocks) {
     if (!Array.isArray(row.dps) || !row.dps.length) continue;
-    const ex = Object.keys(history.stocks[row.code].events).filter((d) => d <= feed.tradeDate).sort();
+    const ex = Object.keys(history.stocks[row.code].events).filter((d) => d <= row.date).sort();   // 兩市場換日不同步時，上市列可能比 tradeDate 新一天
     const latest = Date.parse(ex[ex.length - 1]);
     const cycle = ex.filter((d) => (latest - Date.parse(d)) / 86400000 < SAME_CYCLE_DAYS);
     assert.ok(row.dps.length <= cycle.length, `${row.code}: 算了 ${row.dps.length} 次配息，最近一輪只有 ${cycle.length} 次`);

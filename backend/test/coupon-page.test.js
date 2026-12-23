@@ -83,6 +83,12 @@ test("過期與尚未開始的優惠都不算有效", async () => {
   assert.equal(isActive(offer({ validFrom: "2026-09-03" }), today), true, "今天開始");
   // 沒有截止日不等於永久有效，但也不該被當成過期而消失
   assert.equal(isActive(offer({ validFrom: null, validUntil: null }), today), true);
+  // 但沒有截止日的優惠，唯一依據是「核對那天還看得到」——超過 60 天就沒有依據了
+  const undated = offer({ validFrom: null, validUntil: null, verifiedAt: "2026-07-05" });
+  assert.equal(isActive(undated, today), true, "剛好 60 天仍算");
+  assert.equal(isActive({ ...undated, verifiedAt: "2026-07-04" }, today), false);
+  assert.match(app.helpers.blockReason({ ...undated, verifiedAt: "2026-07-04" }, ctx({ today })), /沒有核對/);
+  assert.equal(isActive({ ...undated, verifiedAt: "2026-01-01", validUntil: "2026-12-31" }, today), true, "有公告截止日的看截止日");
 });
 
 test("不能用的理由要講得出是哪一條", async () => {

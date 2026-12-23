@@ -724,14 +724,31 @@ export const ANNUAL_GAP_MAX_DAYS = 430;
 // 2026-12-23 同一天就有 5 檔。距最近一次除息滿 350 天的就是上一輪的同一次，不算。
 export const SAME_CYCLE_DAYS = 350;
 
+// 除息日序列 → 頻率。三段以上取中位數（不被改制前後的一段帶走）；只有兩段時中位數
+// 等於挑其中一段，季節性的半年配（124／240 天）會被挑錯，所以取平均。
+// 雙月配（約 60 天）獨立一級：00907、00930 一年配 6 次，原本印成「季配」。
+export function frequencyOf(dates) {
+  const gaps = [];
+  for (let index = 1; index < dates.length; index += 1) {
+    gaps.push((new Date(dates[index]) - new Date(dates[index - 1])) / 86400000);
+  }
+  if (!gaps.length) return null;
+  gaps.sort((a, b) => a - b);
+  const typical = gaps.length <= 2 ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : gaps[Math.floor(gaps.length / 2)];
+  return typical <= 45 ? "月配" : typical <= 75 ? "雙月配" : typical <= 135 ? "季配" : typical <= 270 ? "半年配" : "年配";
+}
+
 // 由歷史推導：dps 事件（近12月，發放月）、頻率、覆蓋月數、近12月合計
 export function deriveDividend(entry, historyStart, tradeDate) {
   if (!entry || !entry.events) return null;
   const yearAgo = new Date(tradeDate + "T00:00:00Z");
   yearAgo.setUTCFullYear(yearAgo.getUTCFullYear() - 1);
   const minIso = yearAgo.toISOString().slice(0, 10);
+  // 窗口是 (去年今天, 今天]，**左邊不含**。兩端都含的話，每年同一天除息的基金在那一天
+  // 會同時算進去年與今年兩筆：2026-08～12 實測 195 次，例如 00971 在 2026-12-16 印出
+  // 12.96%，前後兩天都是 6% 左右；月配的則是 13 個月的配息。
   const events = Object.entries(entry.events)
-    .filter(([ex]) => ex >= minIso && ex <= tradeDate)
+    .filter(([ex]) => ex > minIso && ex <= tradeDate)
     .sort(([a], [b]) => a.localeCompare(b));
   if (!events.length) return null;
   const sameCycle = addDays(events[events.length - 1][0], -SAME_CYCLE_DAYS);
@@ -742,20 +759,21 @@ export function deriveDividend(entry, historyStart, tradeDate) {
   const count = events.length;
   // 頻率用事件「間距」推，不用筆數——歷史窗不足 12 個月時筆數會把季配誤判成半年配
   let frequency = null;
+  const prior = Object.keys(entry.events).filter((ex) => ex < events[0][0]).sort().pop();
   if (count >= 2) {
-    const gaps = [];
-    for (let index = 1; index < events.length; index += 1) {
-      gaps.push((new Date(events[index][0]) - new Date(events[index - 1][0])) / 86400000);
-    }
-    gaps.sort((a, b) => a - b);
-    const median = gaps[Math.floor(gaps.length / 2)];
-    frequency = median <= 45 ? "月配" : median <= 135 ? "季配" : median <= 270 ? "半年配" : "年配";
+    // 間距要**連窗外最近那一筆**一起看。半年配不一定剛好隔六個月：006208 是 7 月與 11 月，
+    // 窗內兩筆只隔 124 天，單看窗內會印成「季配」——往前接到去年 11 月，兩段是 240 與 124 天。
+    // 實測 006208、00692、00892 都是這樣被標錯的。
+    const dates = events.map(([ex]) => ex);
+    if (prior && (new Date(dates[0]) - new Date(prior)) / 86400000 <= ANNUAL_GAP_MAX_DAYS) dates.unshift(prior);
+    frequency = frequencyOf(dates);
+    // 一年內已經配了兩次以上，就不會是年配（00770 從年配改成一年兩次，平均間距仍有 303 天）
+    if (frequency === "年配") frequency = "半年配";
   } else {
     // 近 12 個月只有一筆：年配的基金永遠落在這裡（兩筆相隔一年，窗內最多一筆），
     // 上面那條「年配」分支實際上走不到，頻率欄一律印成「—」。存檔留了 25 個月，
     // 往前找上一筆：相隔約一年才認定年配。間距不像一年的（停配、改制、剛開始配）
     // 仍然留空——一筆事件加一個對不上的間距推不出頻率。
-    const prior = Object.keys(entry.events).filter((ex) => ex < events[0][0]).sort().pop();
     if (prior) {
       const gap = (new Date(events[0][0]) - new Date(prior)) / 86400000;
       if (gap >= ANNUAL_GAP_MIN_DAYS && gap <= ANNUAL_GAP_MAX_DAYS) frequency = "年配";
@@ -779,7 +797,7 @@ export function cvWindowAmounts(entry, tradeDate, months = CV_WINDOW_MONTHS) {
   from.setUTCMonth(from.getUTCMonth() - months);
   const minIso = from.toISOString().slice(0, 10);
   return Object.entries(entry.events)
-    .filter(([ex]) => ex >= minIso && ex <= tradeDate)
+    .filter(([ex]) => ex > minIso && ex <= tradeDate)
     .sort(([a], [b]) => a.localeCompare(b))
     // 帶上除息年月：sparkline 要畫時間軸，而它必須與 CV 用**同一組事件**。
     // 另外從 history 撈一次會在 24 個月窗的邊界上分岔——實測 00939／00940
@@ -1151,7 +1169,10 @@ async function main() {
     const kept = preserveEtfColumns(row, prevByCode[row.code]);
     if (snapshot && !nav) navOtherDayKept += kept; else navPreserved += kept;
 
-    const dividend = unconfirmedBasis.has(row.code) ? null : deriveDividend(history.stocks[row.code], history.start, tradeDate);
+    // 截止日用**這一列自己的收盤日**，不是整份 feed 的 tradeDate（兩市場取較舊者）。
+    // 上市已換日、上櫃還沒換的那幾班，上市收盤價已經是除息後的，配息卻停在前一天。
+    const asOf = row.date || tradeDate;
+    const dividend = unconfirmedBasis.has(row.code) ? null : deriveDividend(history.stocks[row.code], history.start, asOf);
     if (dividend) {
       row.dps = dividend.dps;
       row.frequency = dividend.frequency;
@@ -1181,7 +1202,7 @@ async function main() {
     // 波動度看近 24 個月（殖利率仍是近 12 個月）——用同一個 12 月窗只有 4 筆，
     // 看不出 006208 那種 0.989→4.75 的水準跳升
     // 單位還沒對齊的基金（見 trackBasisBreak）連穩定度與走勢也不發：新舊單位混在一起算出來的是假波動
-    const cvWindow = unconfirmedBasis.has(row.code) ? null : cvWindowAmounts(history.stocks[row.code], tradeDate);
+    const cvWindow = unconfirmedBasis.has(row.code) ? null : cvWindowAmounts(history.stocks[row.code], asOf);
     const cv = dividendCv(cvWindow);
     if (cv != null) row.dividendCv = cv;
     // 樣本數要跟著出來：實測 00400A 只有 2 次配息、金額相同 → CV 0，

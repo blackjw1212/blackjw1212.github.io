@@ -17,8 +17,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const FEED_FILE = new URL("../data/etf-feed.json", import.meta.url);
+const HISTORY_FILE = new URL("../data/etf-div-history.json", import.meta.url);
 const RETURNS_FILE = new URL("../data/etf-returns.json", import.meta.url);
-const DIV_HISTORY_FILE = new URL("../data/etf-div-history.json", import.meta.url);
 const DELAY_MS = 120;
 
 // 合法的單日變動區間。原本只有一組 [0.85, 1.18]，理由是「台股 ±10% 漲跌幅限制」——
@@ -39,7 +39,8 @@ export const MIN_SPAN_DAYS = 330;
 const SPLIT_RATIOS = (() => {
   const out = [];
   for (let n = 2; n <= 20; n += 1) { out.push(1 / n); out.push(n); }
-  for (const [a, b] of [[2,3],[3,2],[3,4],[4,3],[4,5],[5,4],[5,2],[2,5]]) out.push(a / b);
+  // 只收整數比。台股 ETF 的分割只有「1 拆 N／N 併 1」（同 update-etf-feed.mjs 的
+  // cleanUnitRatio），留著 4:5、3:4 這類分數比會把一天 −20% 的真實大跌當成分割「校正」掉。
   return out;
 })();
 const SNAP_TOLERANCE = 0.02;
@@ -51,6 +52,69 @@ export function snapSplitRatio(ratio) {
     if (err <= SNAP_TOLERANCE && (best === null || err < best.err)) best = { candidate, err };
   }
   return best ? best.candidate : null;
+}
+
+// 沒有漲跌幅限制的 ETF（海外成分、債券、期貨）單日可以動多大。台股的分割最少是 1:2，
+// 價格至少差一倍，所以落在這個範圍內的跳動不可能是分割，只能是行情。
+// 實測 2025-04-07（連假後第一天、美國關稅崩盤）00757 一天 −16%、00830 三天後 +19%，
+// 舊寫法全判成「無法解釋」而截斷，16 檔的三年／五年報酬與回撤因此整組消失——
+// 而且正好少掉最糟的那一天；00738U 白銀 2026-02-02 的 −31% 讓它連一年報酬都沒有。
+const WIDE_BAND = { lo: 0.6, hi: 1.67 };
+const SPIKE_REVERT = 0.03;
+// 除息日與 Yahoo 記的日子可能差幾天（連假、補班），前後各看 10 天；月配相隔約 30 天不會混到
+const DIVIDEND_MATCH_DAYS = 10;
+
+function dayDiff(a, b) {
+  return (Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / 86400000;
+}
+
+// 用官方配息核對 adjclose。adjclose ÷ close 在每個除息日應該跳一階 1/(1−配息/前收)；
+// 官方有、Yahoo 沒跳的補上去，官方確認過的期間內 Yahoo 自己多跳的拿掉。
+// 實測 2026-12-22：00917 一年總報酬＝價格報酬＝1%，少算 2026-01-19 的 3.5 元（約 15 個百分點）；
+// 00971 少 2026-12-16 的 1 元、00928 少 2026-01-19 的 0.5 元。
+export function reconcileDividends(points, factors, dividends, confirmed) {
+  const adj = points.map((p) => p.adj);
+  let repaired = 0;
+  let dropped = 0;
+  const levels = () => points.map((p, i) => (adj[i] == null ? null : adj[i] / p.raw));
+  const scaleBefore = (index, multiplier) => {
+    for (let k = 0; k < index; k += 1) if (adj[k] != null) adj[k] *= multiplier;
+  };
+  for (const event of dividends || []) {
+    const at = points.findIndex((p) => p.date >= event.date);
+    if (at < 1 || !(event.dps > 0)) continue;
+    const before = points[at - 1].raw * factors[at - 1];
+    const keep = 1 - event.dps / before;
+    if (!(keep > 0.3) || keep > 0.999) continue;   // 太小的分不出來，太大的是單位錯，都不碰
+    const level = levels();
+    let first = null;
+    let last = null;
+    points.forEach((p, i) => {
+      // 除息前一筆與當筆一定要在內，否則資料稀疏時看不到那一階、會把已經有的再補一次
+      const adjacent = i === at - 1 || i === at;
+      if (level[i] == null || (!adjacent && Math.abs(dayDiff(p.date, event.date)) > DIVIDEND_MATCH_DAYS)) return;
+      if (first == null) first = level[i];
+      last = level[i];
+    });
+    if (first == null) continue;
+    if (last / first - 1 < 0.2 * (1 / keep - 1)) {
+      scaleBefore(at, keep);
+      repaired += 1;
+    }
+  }
+  if (confirmed && confirmed.from && confirmed.to) {
+    const level = levels();
+    for (let i = points.length - 1; i >= 1; i -= 1) {
+      const { date } = points[i];
+      if (level[i] == null || level[i - 1] == null || date < confirmed.from || date > confirmed.to) continue;
+      const step = level[i] / level[i - 1];
+      if (step < 1.002) continue;
+      if ((dividends || []).some((e) => Math.abs(dayDiff(e.date, date)) <= DIVIDEND_MATCH_DAYS)) continue;
+      scaleBefore(i, step);
+      dropped += 1;
+    }
+  }
+  return { points: points.map((p, i) => ({ ...p, adj: adj[i] })), repaired, dropped };
 }
 
 // 三個觀察窗。tolerance 是允許的缺口：交易日不是每天都有，5 年約 1,215 個交易日，
@@ -160,7 +224,12 @@ export function knownSplitFactor(step, date, splits, band = STEP_BANDS.normal) {
 // 讓整段序列回到同一個股數基準；raw 與 adj 套用同一組係數。
 // options.leveraged 由呼叫端依 feed 的 type 決定，不在這裡重新猜——
 // 猜錯的代價是整檔資料消失，而呼叫端本來就拿得到正確的型別。
+// 其餘選項（都可以不給，不給就是最保守的舊行為）：
+//   noLimit    這檔沒有 ±10% 限制（成分股不全是台股），超出區間的跳動可以是行情
+//   splits     官方分割紀錄 [{date, ratio}]，ratio 是一個舊單位變成幾個新單位
+//   dividends  配息紀錄 [{date, dps}]，金額是現在單位；confirmed 是官方窮舉過的期間
 export function yahooReturns(payload, options) {
+  const { noLimit = false, splits = [], dividends = [], confirmed = null } = options || {};
   const band = (options && options.leveraged) ? STEP_BANDS.leveraged : STEP_BANDS.normal;
   const result = payload && payload.chart && Array.isArray(payload.chart.result) ? payload.chart.result[0] : null;
   if (!result || !Array.isArray(result.timestamp) || result.timestamp.length < 2) return { skip: "no price points" };
@@ -187,12 +256,27 @@ export function yahooReturns(payload, options) {
   let factors = new Array(points.length).fill(1);
   let cumulative = 1;
   let splitsApplied = 0;
+  let wideMoves = 0;
   let unexplainedAt = -1;      // 最晚一次無法解釋的跳動：它之前的資料一律不可信
   let unexplainedNote = null;
   for (let i = points.length - 1; i >= 1; i -= 1) {
-    const step = points[i].raw / points[i - 1].raw;
+    // 除息日的參考價會扣掉配息，漲跌幅限制比的是參考價。配息大的日子不還原就會「超限」：
+    // 00917 2026-01-19 配 3.5 元，那一步是 0.8257，舊寫法從此把它更早的資料全部截掉。
+    const cash = dividends.filter((e) => e.date > points[i - 1].date && e.date <= points[i].date)
+      .reduce((sum, e) => sum + e.dps, 0) / cumulative;
+    const step = (points[i].raw + cash) / points[i - 1].raw;
     if (step < band.lo || step > band.hi) {
-      const snapped = knownSplitFactor(step, points[i].date, options && options.splits, band) || snapSplitRatio(step);
+      // 官方分割紀錄優先：分割日當天自己也會漲跌，0053 在 2026-12-08 1 拆 8、
+      // 當天跌 7%，比值 0.1162 不貼近 1/8 也不貼近 1/9，光看價格認不出來。
+      const snapped = knownSplitFactor(step, points[i].date, splits, noLimit ? WIDE_BAND : band) || snapSplitRatio(step);
+      // 隔天就彈回原位的不是行情是壞報價（實測 009828 2026-11-24）；真的崩跌不會隔天剛好回到原點
+      const reverts = (i + 1 < points.length && Math.abs(points[i + 1].raw / points[i - 1].raw - 1) < SPIKE_REVERT)
+        || (i >= 2 && Math.abs(points[i].raw / points[i - 2].raw - 1) < SPIKE_REVERT);
+      if (snapped == null && noLimit && !reverts && step >= WIDE_BAND.lo && step <= WIDE_BAND.hi) {
+        wideMoves += 1;
+        factors[i - 1] = cumulative;
+        continue;
+      }
       if (snapped == null) {
         // 跳動超出漲跌幅限制、又不貼近任何乾淨的分割比例 → 不猜。
         // 但**只有跨越它的窗才不能算**：四年前的一次不明跳動不該讓 1Y 也消失。
@@ -215,6 +299,9 @@ export function yahooReturns(payload, options) {
     if (points.length < 20) return { skip: unexplainedNote };
   }
 
+  const reconciled = reconcileDividends(points, factors, dividends, confirmed);
+  points = reconciled.points;
+
   const last = points[points.length - 1];
   const out = {
     from: points[0].date,
@@ -222,6 +309,9 @@ export function yahooReturns(payload, options) {
     spanDays: Math.round((Date.parse(last.date) - Date.parse(points[0].date)) / 86400000),
   };
   if (splitsApplied) out.splitsApplied = splitsApplied;
+  if (wideMoves) out.wideMoves = wideMoves;
+  if (reconciled.repaired) out.dividendsAdded = reconciled.repaired;
+  if (reconciled.dropped) out.dividendsDropped = reconciled.dropped;
   if (unexplainedNote) out.truncatedBy = unexplainedNote;
 
   // **只給一年的數字會誤導。** 這份資料裡大盤一年翻倍，0050 的 +106.7% 是牛市產物；
@@ -248,17 +338,45 @@ export function hasFullYear(entry) {
   return Boolean(entry && !entry.skip && entry.spanDays >= MIN_SPAN_DAYS && entry.priceReturn1y != null);
 }
 
+// 前十大（九成以上權重）對得到台股產業別＝國內股票型，受 ±10% 限制；其餘（海外、債券、期貨、
+// 沒有成分股資料）都可能沒有限制。寧可把國內的判成「有限制」：那只會退回舊行為。
+export function hasNoPriceLimit(row) {
+  const mix = row && row.sectorMix;
+  return !(mix && mix.coveredWeight > 0 && (mix.unclassifiedWeight || 0) / mix.coveredWeight < 0.1);
+}
+
+export function returnOptions(row, history) {
+  const entry = (history && history.stocks && history.stocks[row.code]) || {};
+  return {
+    leveraged: row.type === "槓桿反向",
+    noLimit: hasNoPriceLimit(row),
+    splits: Array.isArray(entry.splits) ? entry.splits : [],
+    dividends: Object.entries(entry.events || {}).map(([date, e]) => ({ date, dps: Number(e.dps) }))
+      .filter((e) => e.dps > 0).sort((a, b) => a.date.localeCompare(b.date)),
+    confirmed: confirmedPeriod(history, row.market),
+  };
+}
+
+// 「官方沒有這筆」只在存檔還留著的日子裡說得準。存檔滾動保留 25 個月，官方確認期間的起點
+// 不會跟著動，兩者之間的配息是被剪掉的、不是不存在——第一次實跑就因此誤刪了 50 幾檔
+// 2024-11 的真配息。起點再往後讓出比對用的天數，邊界上的那筆也不會被錯殺。
+export function confirmedPeriod(history, market) {
+  const official = history && history.official && history.official[market];
+  if (!official || !official.from || !official.to || !history.start) return null;
+  const start = new Date(history.start + "T00:00:00Z");
+  start.setUTCDate(start.getUTCDate() + DIVIDEND_MATCH_DAYS + 1);
+  const kept = start.toISOString().slice(0, 10);
+  return { from: official.from > kept ? official.from : kept, to: official.to };
+}
+
 async function main() {
   const feed = await readJson(FEED_FILE, null);
+  const history = await readJson(HISTORY_FILE, {});
   if (!feed || !Array.isArray(feed.stocks) || !feed.stocks.length) {
     throw new Error("data/etf-feed.json is missing or empty — run update-etf-feed.mjs first");
   }
   const previous = await readJson(RETURNS_FILE, {});
   const prevStocks = previous.stocks && typeof previous.stocks === "object" ? previous.stocks : {};
-  const today = feed.tradeDate || new Date().toISOString().slice(0, 10);
-
-  const divHistory = await readJson(DIV_HISTORY_FILE, {});
-  const divStocks = divHistory.stocks && typeof divHistory.stocks === "object" ? divHistory.stocks : {};
 
   const stocks = {};
   const skipped = {};
@@ -276,7 +394,7 @@ async function main() {
         { headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0" } },
       );
       if (!response.ok) throw new Error("HTTP " + response.status);
-      const entry = yahooReturns(await response.json(), { leveraged: row.type === "槓桿反向", splits: (divStocks[row.code] || {}).splits });
+      const entry = yahooReturns(await response.json(), returnOptions(row, history));
       if (entry.skip) { skipped[row.code] = { reason: "unparsable", detail: entry.skip }; continue; }
       if (!hasFullYear(entry)) {
         // 記下實際天數：畫面上的「—」要說得出是「成立未滿一年」還是「抓不到」，
@@ -310,8 +428,11 @@ async function main() {
 
   await writeFile(RETURNS_FILE, JSON.stringify({
     updatedAt: new Date().toISOString(),
-    asOf: today,
-    basis: "Yahoo Finance adjclose（已還原配息）近一年；分割自行校正。回測數字，非預測。",
+    // 資料實際到哪一天，取各檔最後一筆的**最舊**者（同 tradeDate 取兩市場較舊者的道理）。
+    // 原本填 feed 的 tradeDate：2026-12-22 那班標 12-22，而 301 檔裡 300 檔只到 12-18。
+    asOf: Object.values(stocks).filter((entry) => !entry.preserved).map((entry) => entry.to).sort()[0]
+      || previous.asOf || null,
+    basis: "Yahoo Finance adjclose（已還原配息，並以交易所除息紀錄核對）近一年；分割自行校正。回測數字，非預測。",
     count: Object.keys(stocks).length,
     skippedCount: Object.keys(skipped).length,
     stocks,

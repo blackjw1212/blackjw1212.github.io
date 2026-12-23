@@ -81,7 +81,7 @@ async function main() {
   if (!write) { console.log("（預演，未寫檔；加 --write 寫回）"); return; }
   await writeFile(FEED_FILE, JSON.stringify(nextFeed), "utf8");
   await writeFile(ACC_FILE, JSON.stringify({ start: accumulator.start, updatedAt: accRaw.updatedAt,
-    seededThrough: accumulator.seededThrough, adjusted: accumulator.adjusted || {}, stocks: accumulator.stocks }), "utf8");
+    seededThrough: accumulator.seededThrough, adjusted: accumulator.adjusted || {}, pendingDays: accumulator.pendingDays, pendingFailed: accumulator.pendingFailed, stocks: accumulator.stocks }), "utf8");
   console.log("已寫回 data/market-feed.json 與 data/market-52w.json");
 }
 

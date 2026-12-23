@@ -399,8 +399,7 @@
         <button class="btn on" id="pd1y" type="button" style="padding:3px 10px">1 年</button>
         <button class="btn" id="pd3y" type="button" style="padding:3px 10px">3 年</button>
         <button class="btn" id="pd5y" type="button" style="padding:3px 10px">5 年</button>
-        <span style="margin-left:8px">——<b>只看一年會誤導</b>：實測 0050 的一年最大回撤 −15.9%，五年是 −36.4%；
-        00631L 一年 −31.3%、三年 −55.1%。跌的時候長什麼樣，一年看不出來。</span>
+        <span style="margin-left:8px">——<b>只看一年會誤導</b>：<span id="pdExample">同一檔的五年最大回撤通常比一年深得多。</span>跌的時候長什麼樣，一年看不出來。</span>
       </div>
       <div style="margin-top:6px" id="rfNote"></div></div>
     <div class="table-scroll">
@@ -434,7 +433,7 @@
 
   <section aria-labelledby="ovHeading">
     <h2 id="ovHeading">成分股重疊 <em>OVERLAP</em></h2>
-    <p class="hint">勾選 2–5 檔精選 ETF，計算前十大成分股交集與合計曝險。僅精選檔有人工維護的成分股資料（含資料日），其餘暫不支援。</p>
+    <p class="hint">勾選 2–5 檔 ETF，計算前十大成分股交集與合計曝險。只列得出有公開前十大成分股的 ETF（來源 MoneyDJ，每週更新，附資料日）；債券、期貨與部分海外型沒有這份資料。</p>
     <div class="ov-grid" id="ovList"></div>
     <div class="decision-tools" style="margin-top:12px">
       <button class="btn" id="ovCompute" type="button">計算重疊</button>
@@ -1268,7 +1267,7 @@ function etfRowHtml(row){
     + '<td>' + codeLink(row.code, row.market, row.name) + '</td>'
     + '<td><span class="nm">' + escapeHtml(row.name) + '</span>'
       + '<span class="mk" style="margin-left:6px">' + (row.market === "tpex" ? "上櫃" : "上市") + '</span>'
-      + (row.topHoldings.length ? '<span class="badge">精選</span>' : '')
+      + (row.topHoldings.length ? '<span class="badge" title="有前十大成分股資料，可用於重疊與曝險計算">成分股</span>' : '')
       + '</td>'
     + '<td class="num">' + escapeHtml(row.type) + '</td>'
     + '<td class="px">' + fmt(row.close, 2) + '</td>'
@@ -1352,6 +1351,24 @@ function applyPeriod(rows, period){
       periodSortino: riskAdjusted(cagr, dd),
     });
   });
+}
+
+// 說明文字裡的實例從當期 feed 算，不寫死。寫死的那版停在 2026-08：
+// 到 12 月兩檔的報酬早就不是那個數字，畫面卻仍說是「去年」。
+// 兩檔缺任何一個數字就整段不講，不拿舊的頂替。
+function leverageExample(rows){
+  const find = function(code){ return (rows || []).find(function(r){ return r.code === code; }) || {}; };
+  const lev = find("00631L"), base = find("0050");
+  const need = [lev.priceReturn1y, base.priceReturn1y, lev.volatility1y, base.volatility1y, lev.maxDrawdown1y, base.maxDrawdown1y];
+  if (need.some(function(v){ return v == null; })) return "";
+  return "（近一年價差 00631L " + signed(lev.priceReturn1y, 1) + "%、標的 0050 " + signed(base.priceReturn1y, 1)
+    + "%；波動 " + fmt(lev.volatility1y, 0) + "% 對 " + fmt(base.volatility1y, 0)
+    + "%、最大回撤 " + fmt(lev.maxDrawdown1y, 1) + "% 對 " + fmt(base.maxDrawdown1y, 1) + "%）";
+}
+function periodExample(rows){
+  const r = (rows || []).find(function(x){ return x.code === "0050"; }) || {};
+  if (r.maxDrawdown1y == null || r.maxDrawdown5y == null) return "同一檔的五年最大回撤通常比一年深得多。";
+  return "0050 的一年最大回撤 " + fmt(r.maxDrawdown1y, 1) + "%，五年是 " + fmt(r.maxDrawdown5y, 1) + "%。";
 }
 
 // 「—」必須說得出原因。使用者看到破折號無從分辨是「成立太新」「抓不到」還是
@@ -1564,6 +1581,8 @@ async function loadEtf(){
     // 原本這裡印 payload.divHistoryStart（＝全部 350 檔的最早事件日），但配息歷史是
     // 逐檔保留 13 個月窗，單一檔的實際起點通常晚得多——寫「配息史起算 2024-08-01」
     // 對任何一檔都不成立。改印真正的計算基準。
+    const example = $("pdExample");
+    if (example) example.textContent = periodExample(allEtfs);
     if (stamp) stamp.textContent = feedStamp("ETF", allEtfs.length, payload)
       + " · 殖利率基準：滾動 12 個月";
     return "etf feed ok";
@@ -3305,7 +3324,7 @@ function renderExposure(){
     // 沒有成分股資料只擋住曝險，擋不住基金層級指標——那些是精確的，
     // 一併藏起來等於因為次要資料缺漏而丟掉主要結論。
     box.innerHTML = exposure.uncoveredPct > 0
-      ? '<p class="hint" style="margin-top:14px">所選標的沒有人工維護的成分股資料，無法計算實質曝險（目前僅精選 ETF 具備）。</p>'
+      ? '<p class="hint" style="margin-top:14px">所選標的沒有公開的前十大成分股資料（多為債券、期貨型），無法計算實質曝險。</p>'
         + marginalHtml(simAllocations)
       : "";
     setFoldSummary("simExpSummary", "");
@@ -3586,9 +3605,8 @@ function runSuggest(){
   const levPicks = out.picks.filter(function(p){return /L$/.test(String(p.code).toUpperCase());});
   const leverageWarn = levPicks.length
     ? '<div class="backtest-warn">⚠ 這組配置含<b>槓桿 ETF</b>（' + levPicks.map(function(p){return escapeHtml(p.code);}).join("、")
-      + '）。槓桿 ETF <b>每日重設</b>，不是年度報酬的 2 倍：去年 00631L +208.9%、標的 0050 +102.5%，'
-      + '那是<b>持續上漲的最佳情境</b>；震盪盤會因波動損耗持續侵蝕淨值，跌時同樣是兩倍。'
-      + '近一年波動 56%、最大回撤 −31%，都是 0050 的兩倍。</div>'
+      + '）。槓桿 ETF <b>每日重設</b>，不是年度報酬的 2 倍'
+      + leverageExample(allEtfs) + '。持續上漲時會優於兩倍，震盪盤會因波動損耗持續侵蝕淨值，跌時同樣是兩倍。</div>'
     : '';
   // 手機版卡片：欄位與下面那張表一模一樣，只是重排。picks 已按權重降序，
   // 所以 pick[0] 就是「配置裡權重最高的那檔」——標題只講權重，不講「推薦」，
@@ -4178,6 +4196,8 @@ const marketApp = {
     normalizeFeed:normalizeFeed,
     applyFilters:applyFilters,
     fromHiCell:fromHiCell,
+    leverageExample:leverageExample,
+    periodExample:periodExample,
     payoutFlag:payoutFlag,
     yieldFlagCell:yieldFlagCell,
     shareBasisNote:shareBasisNote,
