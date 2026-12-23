@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { yahooReturns, hasFullYear, snapSplitRatio, hasNoPriceLimit } from "../../scripts/update-etf-returns.mjs";
+import { yahooReturns, hasFullYear, snapSplitRatio, hasNoPriceLimit, confirmedPeriod } from "../../scripts/update-etf-returns.mjs";
 
 // 造一段日線回應。ratios 是逐日的價格比值，dividendDrag 讓 adjclose 與 raw 分道揚鑣。
 function chart(closes, { adj = null, startDays = 365 } = {}) {
@@ -199,4 +199,12 @@ test("only a portfolio of Taiwan stocks is assumed to have the 10% limit", () =>
   assert.equal(hasNoPriceLimit({ sectorMix: { coveredWeight: 70, unclassifiedWeight: 0 } }), false);
   assert.equal(hasNoPriceLimit({ sectorMix: { coveredWeight: 94.7, unclassifiedWeight: 94.7 } }), true);
   assert.equal(hasNoPriceLimit({}), true, "債券、期貨沒有成分股資料，也沒有漲跌幅限制");
+});
+
+test("a dividend that merely aged out of the archive is not called fake", () => {
+  // 官方確認從 2024-11-01 起，存檔卻已剪到 2024-11-26：中間那幾週什麼都不能斷言
+  const history = { start: "2024-11-26", official: { twse: { from: "2024-11-01", to: "2026-12-23" } } };
+  assert.deepEqual(confirmedPeriod(history, "twse"), { from: "2024-12-07", to: "2026-12-23" });
+  assert.equal(confirmedPeriod(history, "tpex"), null);
+  assert.equal(confirmedPeriod({}, "twse"), null);
 });

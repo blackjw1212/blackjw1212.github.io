@@ -339,8 +339,20 @@ export function returnOptions(row, history) {
     splits: Array.isArray(entry.splits) ? entry.splits : [],
     dividends: Object.entries(entry.events || {}).map(([date, e]) => ({ date, dps: Number(e.dps) }))
       .filter((e) => e.dps > 0).sort((a, b) => a.date.localeCompare(b.date)),
-    confirmed: (history && history.official && history.official[row.market]) || null,
+    confirmed: confirmedPeriod(history, row.market),
   };
+}
+
+// 「官方沒有這筆」只在存檔還留著的日子裡說得準。存檔滾動保留 25 個月，官方確認期間的起點
+// 不會跟著動，兩者之間的配息是被剪掉的、不是不存在——第一次實跑就因此誤刪了 50 幾檔
+// 2024-11 的真配息。起點再往後讓出比對用的天數，邊界上的那筆也不會被錯殺。
+export function confirmedPeriod(history, market) {
+  const official = history && history.official && history.official[market];
+  if (!official || !official.from || !official.to || !history.start) return null;
+  const start = new Date(history.start + "T00:00:00Z");
+  start.setUTCDate(start.getUTCDate() + DIVIDEND_MATCH_DAYS + 1);
+  const kept = start.toISOString().slice(0, 10);
+  return { from: official.from > kept ? official.from : kept, to: official.to };
 }
 
 async function main() {
