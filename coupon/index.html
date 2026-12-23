@@ -427,7 +427,12 @@
         return;
       }
       walk(index + 1, picked);
-      for (const offer of groups[index]) walk(index + 1, picked.concat(offer));
+      for (const offer of groups[index]) {
+        // 有些回饋只認直接刷卡：綁進支付工具就不算指定消費，兩邊不能同時拿
+        const clash = picked.some((p) => (p.excludesGroups || []).includes(offer.stackGroup)
+          || (offer.excludesGroups || []).includes(p.stackGroup));
+        if (!clash) walk(index + 1, picked.concat(offer));
+      }
     };
     walk(0, []);
     return best;

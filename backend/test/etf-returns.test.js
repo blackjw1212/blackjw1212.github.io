@@ -172,6 +172,24 @@ test("a dividend the exchange never saw is taken out, but only inside the confir
   assert.equal(outside.dividendsDropped, undefined, "官方沒窮舉過的期間不可以說它是假的");
 });
 
+test("inside the confirmed period the size of the step is the exchange's, not Yahoo's", () => {
+  // 00917 2026-01-19：前收 31.80、配 3.5 元該跳 1.124 倍，Yahoo 跳了兩次、一年總報酬印成 +14.2%
+  const confirmed = { from: "2024-11-01", to: "2026-08-06" };
+  const dividends = [{ date: dayBefore(125), dps: 1 }];
+  const raw = [20, 20, 18.5, 19];
+  const twice = yahooReturns(chart(raw, { adj: [18, 18, 18.5, 19] }), { dividends, confirmed });
+  assert.equal(twice.dividendsResized, 1);
+  assert.equal(twice.totalReturn1y, 0, "19 ÷ (20 × 0.95) − 1");
+  const right = yahooReturns(chart(raw, { adj: [19, 19, 18.5, 19] }), { dividends, confirmed });
+  assert.equal(right.dividendsResized, undefined);
+  assert.equal(right.totalReturn1y, 0);
+  const none = yahooReturns(chart(raw, { adj: raw }), { dividends, confirmed });
+  assert.equal(none.dividendsAdded, 1);
+  assert.equal(none.totalReturn1y, 0);
+  // 缺還原價的標的照舊不發總報酬，不可以因為有配息紀錄就自己造一條出來
+  assert.equal(yahooReturns(chart(raw, { adj: [null, null, null, null] }), { dividends, confirmed }).totalReturn1y, undefined);
+});
+
 test("the exchange's split record wins when the split day itself moved", () => {
   // 0053 在 2026-12-08 1 拆 8、當天跌 7%：0.1162 不貼近 1/8 也不貼近 1/9
   const raw = [200, 210, 24.4, 24];

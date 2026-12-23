@@ -68,53 +68,79 @@ function dayDiff(a, b) {
   return (Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / 86400000;
 }
 
-// 用官方配息核對 adjclose。adjclose ÷ close 在每個除息日應該跳一階 1/(1−配息/前收)；
-// 官方有、Yahoo 沒跳的補上去，官方確認過的期間內 Yahoo 自己多跳的拿掉。
+// 用官方配息核對 adjclose。adjclose ÷ close 在每個除息日應該跳一階 1/(1−配息/前收)。
 // 實測 2026-12-22：00917 一年總報酬＝價格報酬＝1%，少算 2026-01-19 的 3.5 元（約 15 個百分點）；
 // 00971 少 2026-12-16 的 1 元、00928 少 2026-01-19 的 0.5 元。
+//
+// **官方確認過的期間內不修補 Yahoo，直接用官方金額重建那一階。** 第一版只問「除息日附近有沒有跳」：
+// 有跳就當作對的。結果 00917 那次（前收 31.80、配 3.5，該跳 1.124 倍）Yahoo 跳了約 1.29 倍，
+// 照樣放行，一年總報酬印成 +14.2%，而價格報酬 −11.2% 加上這筆配息其實接近 0%。
+// 官方表在期間內是窮舉的，所以每一階該多大、哪一天不該有階，兩件事都是已知的。
+// 期間之外維持原本的做法：官方有、Yahoo 沒跳的補上去，其餘相信 Yahoo。
 export function reconcileDividends(points, factors, dividends, confirmed) {
   const adj = points.map((p) => p.adj);
+  const inside = (date) => Boolean(confirmed && confirmed.from && confirmed.to
+    && date >= confirmed.from && date <= confirmed.to);
+  const near = (event, date) => Math.abs(dayDiff(event.date, date)) <= DIVIDEND_MATCH_DAYS;
+  const level = points.map((p) => (p.adj == null ? null : p.adj / p.raw));
   let repaired = 0;
+  let resized = 0;
   let dropped = 0;
-  const levels = () => points.map((p, i) => (adj[i] == null ? null : adj[i] / p.raw));
-  const scaleBefore = (index, multiplier) => {
-    for (let k = 0; k < index; k += 1) if (adj[k] != null) adj[k] *= multiplier;
-  };
+
+  // 每筆配息對到序列上的哪一點、該跳幾倍
+  const events = [];
   for (const event of dividends || []) {
     const at = points.findIndex((p) => p.date >= event.date);
     if (at < 1 || !(event.dps > 0)) continue;
-    const before = points[at - 1].raw * factors[at - 1];
-    const keep = 1 - event.dps / before;
-    if (!(keep > 0.3) || keep > 0.999) continue;   // 太小的分不出來，太大的是單位錯，都不碰
-    const level = levels();
+    const keep = 1 - event.dps / (points[at - 1].raw * factors[at - 1]);
+    if (!(keep > 0.3)) continue;                    // 單位錯，不碰
+    events.push({ date: event.date, at, step: 1 / keep, official: inside(event.date) });
+  }
+
+  for (const event of events) {
+    if (event.step < 1.001) continue;               // 太小的分不出來
     let first = null;
     let last = null;
     points.forEach((p, i) => {
       // 除息前一筆與當筆一定要在內，否則資料稀疏時看不到那一階、會把已經有的再補一次
-      const adjacent = i === at - 1 || i === at;
-      if (level[i] == null || (!adjacent && Math.abs(dayDiff(p.date, event.date)) > DIVIDEND_MATCH_DAYS)) return;
+      const adjacent = i === event.at - 1 || i === event.at;
+      if (level[i] == null || (!adjacent && !near(event, p.date))) return;
       if (first == null) first = level[i];
       last = level[i];
     });
     if (first == null) continue;
-    if (last / first - 1 < 0.2 * (1 / keep - 1)) {
-      scaleBefore(at, keep);
+    const seen = (last / first - 1) / (event.step - 1);
+    if (seen < 0.2) {
       repaired += 1;
+      if (!event.official) for (let k = 0; k < event.at; k += 1) if (adj[k] != null) adj[k] /= event.step;
+    } else if (event.official && Math.abs(seen - 1) > 0.2 && event.step > 1.003) {
+      resized += 1;
     }
   }
+
   if (confirmed && confirmed.from && confirmed.to) {
-    const level = levels();
-    for (let i = points.length - 1; i >= 1; i -= 1) {
+    const current = points.map((p, i) => (adj[i] == null ? null : adj[i] / p.raw));
+    const known = points.map((_, i) => i).filter((i) => current[i] != null);
+    let target = known.length ? current[known[known.length - 1]] : null;
+    for (let n = known.length - 1; n >= 1; n -= 1) {
+      const i = known[n];
+      const j = known[n - 1];
       const { date } = points[i];
-      if (level[i] == null || level[i - 1] == null || date < confirmed.from || date > confirmed.to) continue;
-      const step = level[i] / level[i - 1];
-      if (step < 1.002) continue;
-      if ((dividends || []).some((e) => Math.abs(dayDiff(e.date, date)) <= DIVIDEND_MATCH_DAYS)) continue;
-      scaleBefore(i, step);
-      dropped += 1;
+      const yahoo = current[i] / current[j];
+      const due = events.filter((e) => e.official && e.at > j && e.at <= i);
+      let step = yahoo;
+      if (due.length || inside(date)) {
+        step = due.reduce((product, e) => product * e.step, 1);
+        if (yahoo >= 1.002 && !(dividends || []).some((e) => near(e, date))) dropped += 1;
+      } else if (yahoo >= 1.002 && events.some((e) => e.official && near(e, date))
+        && !events.some((e) => !e.official && near(e, date))) {
+        step = 1;                                   // 期間邊界上的同一筆，日期差幾天，裡面已經算過了
+      }
+      target /= step;
+      adj[j] = target * points[j].raw;
     }
   }
-  return { points: points.map((p, i) => ({ ...p, adj: adj[i] })), repaired, dropped };
+  return { points: points.map((p, i) => ({ ...p, adj: adj[i] })), repaired, resized, dropped };
 }
 
 // 三個觀察窗。tolerance 是允許的缺口：交易日不是每天都有，5 年約 1,215 個交易日，
@@ -311,6 +337,7 @@ export function yahooReturns(payload, options) {
   if (splitsApplied) out.splitsApplied = splitsApplied;
   if (wideMoves) out.wideMoves = wideMoves;
   if (reconciled.repaired) out.dividendsAdded = reconciled.repaired;
+  if (reconciled.resized) out.dividendsResized = reconciled.resized;
   if (reconciled.dropped) out.dividendsDropped = reconciled.dropped;
   if (unexplainedNote) out.truncatedBy = unexplainedNote;
 

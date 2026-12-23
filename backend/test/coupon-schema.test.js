@@ -237,3 +237,16 @@ test("the page's stack groups match the ones the data uses", async () => {
     assert.ok(declared.includes(group), `資料用了頁面不認得的組別: ${group}`);
   }
 });
+
+// 期間必須是官方頁寫的那一段；排除關係要指得到真的存在的組別，拼錯字會安靜地變成「可以疊」。
+test("every rebate states its period and valid exclusions", async () => {
+  const feed = await loadFeed();
+  for (const offer of feed.offers) {
+    if (offer.stackGroup === "card" || offer.stackGroup === "pay") {
+      assert.ok(offer.validFrom && offer.validUntil, `offer ${offer.id} 沒有活動期間——過期了也不會消失`);
+    }
+    for (const group of offer.excludesGroups || []) {
+      assert.ok(STACK_GROUPS.has(group), `offer ${offer.id} 排除了不存在的組別 ${group}`);
+    }
+  }
+});

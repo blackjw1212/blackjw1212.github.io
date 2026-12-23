@@ -327,9 +327,22 @@ test("勾選持有的卡之後，回饋才會被算進去", async () => {
       : (Array.isArray(card.appliesTo) ? card.appliesTo : [card.appliesTo]);
     const scenario = ctx({
       platformId: targets[0], subtotal: 2000, shipping: 0,
-      owned: { [card.id]: true }, today: feed.reviewedAt,
+      owned: { [card.id]: true },
+      // 還沒開始的優惠也要算得出來：用它自己的開始日去試
+      today: card.validFrom > feed.reviewedAt ? card.validFrom : feed.reviewedAt,
     });
     const result = bestCombo(feed.offers, scenario);
     assert.ok(result.rebate > 0, `勾了 ${card.id} 之後應該要算得出回饋`);
   }
+});
+
+test("只認直接刷卡的回饋，不會跟支付工具的回饋疊在一起", async () => {
+  // 國泰 CUBE：綁在第三方支付裡付款不算指定消費。兩邊都勾時只能取比較好的那一個
+  const { app } = await loadPage();
+  const card = offer({ id: "card", stackGroup: "card", requiresOwned: true, excludesGroups: ["pay"], benefit: { type: "rebate", value: 3 } });
+  const pay = offer({ id: "pay", stackGroup: "pay", requiresOwned: true, benefit: { type: "rebate", value: 5 } });
+  const scenario = ctx({ owned: { card: true, pay: true } });
+  assert.deepEqual(plain(app.helpers.bestCombo([card, pay], scenario).combo.map((o) => o.id)), ["pay"]);
+  const free = { ...card, excludesGroups: undefined };
+  assert.equal(app.helpers.bestCombo([free, pay], scenario).combo.length, 2, "沒有這個限制的照舊可疊");
 });
