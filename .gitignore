@@ -24,3 +24,6 @@ Library/
 .claude/.loop_state.json
 .claude/settings.json.bak.*
 .claude/hooks/__pycache__/
+.claude/.verify_state.json
+.claude/.verify.log
+.claude/.verify_cache.json
