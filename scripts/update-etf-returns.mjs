@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 
 const FEED_FILE = new URL("../data/etf-feed.json", import.meta.url);
 const RETURNS_FILE = new URL("../data/etf-returns.json", import.meta.url);
+const DIV_HISTORY_FILE = new URL("../data/etf-div-history.json", import.meta.url);
 const DELAY_MS = 120;
 
 // 合法的單日變動區間。原本只有一組 [0.85, 1.18]，理由是「台股 ±10% 漲跌幅限制」——
@@ -138,6 +139,22 @@ async function readJson(fileUrl, fallback) {
   }
 }
 
+// 官方分割紀錄（etf-div-history.json 的 splits）解釋得了這個跳動嗎？回傳價格要乘的係數。
+// 光看價格比貼不貼近乾淨比例，會漏掉「分割當天剛好大漲大跌」：0053 於 2026-12-08 1 拆 8、
+// 同一天跌 7%，價格比 0.1162 不是 0.125，整檔被判成「無法解釋的跳動」、報酬欄全空。
+// 有官方比例時改問：扣掉分割之後，剩下的是不是一個合法的單日漲跌。
+// Yahoo 標的日期與恢復買賣日差過 9 天（0052：11-17 對 11-26），所以容許前後 14 天。
+const SPLIT_DATE_SLACK_DAYS = 14;
+export function knownSplitFactor(step, date, splits, band = STEP_BANDS.normal) {
+  for (const split of Array.isArray(splits) ? splits : []) {
+    if (!split || !(split.ratio > 0)) continue;
+    if (Math.abs(Date.parse(split.date) - Date.parse(date)) / 86400000 > SPLIT_DATE_SLACK_DAYS) continue;
+    const residual = step * split.ratio;
+    if (residual >= band.lo && residual <= band.hi) return 1 / split.ratio;
+  }
+  return null;
+}
+
 // 回傳 {from,to,spanDays,priceReturn1y,totalReturn1y?,splitsApplied} 或
 // {skip:"原因"}。校正方式：偵測到分割後，把該點之前的所有價格乘上分割比例，
 // 讓整段序列回到同一個股數基準；raw 與 adj 套用同一組係數。
@@ -175,7 +192,7 @@ export function yahooReturns(payload, options) {
   for (let i = points.length - 1; i >= 1; i -= 1) {
     const step = points[i].raw / points[i - 1].raw;
     if (step < band.lo || step > band.hi) {
-      const snapped = snapSplitRatio(step);
+      const snapped = knownSplitFactor(step, points[i].date, options && options.splits, band) || snapSplitRatio(step);
       if (snapped == null) {
         // 跳動超出漲跌幅限制、又不貼近任何乾淨的分割比例 → 不猜。
         // 但**只有跨越它的窗才不能算**：四年前的一次不明跳動不該讓 1Y 也消失。
@@ -240,6 +257,9 @@ async function main() {
   const prevStocks = previous.stocks && typeof previous.stocks === "object" ? previous.stocks : {};
   const today = feed.tradeDate || new Date().toISOString().slice(0, 10);
 
+  const divHistory = await readJson(DIV_HISTORY_FILE, {});
+  const divStocks = divHistory.stocks && typeof divHistory.stocks === "object" ? divHistory.stocks : {};
+
   const stocks = {};
   const skipped = {};
   let ok = 0;
@@ -256,7 +276,7 @@ async function main() {
         { headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0" } },
       );
       if (!response.ok) throw new Error("HTTP " + response.status);
-      const entry = yahooReturns(await response.json(), { leveraged: row.type === "槓桿反向" });
+      const entry = yahooReturns(await response.json(), { leveraged: row.type === "槓桿反向", splits: (divStocks[row.code] || {}).splits });
       if (entry.skip) { skipped[row.code] = { reason: "unparsable", detail: entry.skip }; continue; }
       if (!hasFullYear(entry)) {
         // 記下實際天數：畫面上的「—」要說得出是「成立未滿一年」還是「抓不到」，

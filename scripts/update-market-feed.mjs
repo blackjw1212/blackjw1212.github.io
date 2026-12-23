@@ -344,6 +344,11 @@ export function carryShareBasis(previous, row, adjusted) {
 }
 
 // 保留策略：新抓列數 < 前次 50% 視為上游劣化，沿用前次快照列。
+// 這個市場的收盤日：新抓到的看列上的日期，沿用的看前一班記下的日期
+export function preservedMarketDate(result, previousDate) {
+  return result.preserved ? (previousDate || null) : marketDateOf(result.rows);
+}
+
 export function preserveMarketRows(previousStocks, fetchedRows) {
   const prev = Array.isArray(previousStocks) ? previousStocks : [];
   if (fetchedRows.length >= Math.max(50, prev.length * 0.5)) {
@@ -598,8 +603,12 @@ async function main() {
   // 而 errors 是空的。改為取兩市場的最小值（「這份清單至少完整到這一天」），
   // 並把各市場日期一起輸出，讓畫面能誠實說明落差。
   const marketDates = {};
-  const twseDate = marketDateOf(twse.rows);
-  const tpexDate = marketDateOf(tpex.rows);
+  // 沿用前一班的列不帶日期（列上沒有這個欄位），要用前一班記下的市場日期。2026-12-23 櫃買端點
+  // 回 525 那班漏了這一步：marketDates 沒有 tpex、tradeDate 取到上市的 12-23，
+  // 858 檔上櫃股掛著 12-23 的日期、印的是 12-22 的收盤。
+  const prevDates = (previousFeed.marketDates && typeof previousFeed.marketDates === "object") ? previousFeed.marketDates : {};
+  const twseDate = preservedMarketDate(twse, prevDates.twse);
+  const tpexDate = preservedMarketDate(tpex, prevDates.tpex);
   if (twseDate) marketDates.twse = twseDate;
   if (tpexDate) marketDates.tpex = tpexDate;
   const known = [twseDate, tpexDate].filter(Boolean).sort();

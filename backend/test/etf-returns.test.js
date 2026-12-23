@@ -136,3 +136,13 @@ test("a short history is not publishable as a one-year return", () => {
   assert.equal(hasFullYear({ skip: "whatever" }), false);
   assert.equal(hasFullYear(null), false);
 });
+
+// 0053 於 2026-12-08 1 拆 8、當天又跌 7%：價格比 0.1162，光看比例認不出來，整檔報酬被丟掉
+test("an official split record explains a split day that also moved", async () => {
+  const { knownSplitFactor } = await import("../../scripts/update-etf-returns.mjs");
+  const splits = [{ date: "2026-12-08", ratio: 8 }];
+  assert.equal(knownSplitFactor(0.1162, "2026-12-08", splits), 1 / 8);
+  assert.equal(knownSplitFactor(0.1162, "2026-08-08", splits), null, "日期對不上不能套");
+  assert.equal(knownSplitFactor(0.05, "2026-12-08", splits), null, "扣掉分割還是不合法的漲跌");
+  assert.equal(knownSplitFactor(0.1162, "2026-12-08", undefined), null);
+});

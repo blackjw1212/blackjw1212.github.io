@@ -92,6 +92,10 @@ export function incomeRocYear(date) {
   return d.getUTCFullYear() - 1911;
 }
 
+export function appliesToText(rocYear) {
+  return `${rocYear} 年度（${rocYear + 1911} 年）所得，於 ${rocYear + 1} 年 5 月申報`;
+}
+
 // 從公告標題文字裡取出所有已公告的年度，回傳最大者
 export function latestAnnouncedYear(html) {
   const years = [...String(html || "").matchAll(/公告\s*(\d{3})\s*年度綜合所得稅/g)]
@@ -113,6 +117,12 @@ export function assessFreshness(params, now, announcedYear) {
     }
     if (Number.isFinite(announcedYear) && announcedYear > stored) {
       reasons.push(`財政部已公告 ${announcedYear} 年度，本站仍停在 ${stored} 年度`);
+    }
+    // 級距會自動換年度，抵減率、免稅額／扣除額、二代健保、最低稅負不會。
+    // manualRocYear 記的是「人工核對到哪一年度」，落後就要講，不可以跟著級距一起看起來像新的
+    const manual = Number(params.manualRocYear);
+    if (Number.isFinite(manual) && Number.isFinite(needed) && manual < needed) {
+      reasons.push(`免稅額／扣除額等人工欄位只核對到 ${manual} 年度，尚未核對 ${needed} 年度`);
     }
   }
   return { stale: reasons.length > 0, reasons, storedYear: stored, neededYear: needed, announcedYear: announcedYear ?? null };
@@ -167,6 +177,7 @@ async function main() {
       const before = raw.brackets.map((b) => `${b.rate * 100}%−${b.quickDeduction}`).join(" ");
       raw.rocYear = needed;
       raw.brackets = fetched.brackets;
+      raw.appliesTo = appliesToText(needed);
       raw.bracketsSource = { url: NTBT_RATE_URL, label: "財政部臺北國稅局：適用稅率（累進稅率表）", fetchedAt: new Date().toISOString() };
       updated = true;
       console.log(`級距已自動更新至 ${needed} 年度${storedCheck.ok ? "" : "（修正未通過驗證的現存值）"}`);
