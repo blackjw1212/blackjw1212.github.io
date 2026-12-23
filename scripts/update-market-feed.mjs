@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { field, parseNumber, roundNumber } from "./update-stock-risk-feed.mjs";
 import { pruneAdjusted, syncCorporateActions } from "./corporate-actions.mjs";
+import { syncMissedDays } from "./missed-days.mjs";
 
 const FEED_FILE = new URL("../data/market-feed.json", import.meta.url);
 const ACC_FILE = new URL("../data/market-52w.json", import.meta.url);
@@ -408,6 +409,8 @@ export function accumulate52w(accumulator, stocks, tradeDate) {
   const carry = {};
   if (acc.adjusted && typeof acc.adjusted === "object") carry.adjusted = acc.adjusted;
   if (acc.seededThrough) carry.seededThrough = acc.seededThrough;
+  if (acc.pendingDays) carry.pendingDays = acc.pendingDays;
+  if (acc.pendingFailed) carry.pendingFailed = acc.pendingFailed;
   if (!monthKey(tradeDate)) return { start: acc.start || tradeDate, stocks: store, ...carry };
   const minMonth = retentionFloor(tradeDate);
 
@@ -645,7 +648,23 @@ async function main() {
     ? accumulate52w(accumulatorRaw, freshRows, tradeDate)
     : { start: accumulatorRaw.start || tradeDate, stocks: accumulatorRaw.stocks || {},
       ...(accumulatorRaw.adjusted ? { adjusted: accumulatorRaw.adjusted } : {}),
-      ...(accumulatorRaw.seededThrough ? { seededThrough: accumulatorRaw.seededThrough } : {}) };
+      ...(accumulatorRaw.seededThrough ? { seededThrough: accumulatorRaw.seededThrough } : {}),
+      ...(accumulatorRaw.pendingDays ? { pendingDays: accumulatorRaw.pendingDays, pendingFailed: accumulatorRaw.pendingFailed } : {}) };
+
+  // 排程掉班的那幾天要補進月桶（見 missed-days.mjs）。排在股數事件與今天的行情之後。
+  try {
+    const sync = await syncMissedDays(accumulator, {
+      previousDates: previousFeed.marketDates, marketDates, floorMonth: retentionFloor(tradeDate), fetchJson,
+      parseTwse: (payload) => {
+        const mi = normalizeMiIndex(payload);
+        return { date: mi.date, rows: normalizeMarketRows(mi.rows, "twse") };
+      },
+    });
+    errors.push(...sync.errors);
+    if (sync.filled.length) console.log(`missed trading days backfilled: ${sync.filled.join(", ")}`);
+  } catch (error) {
+    errors.push({ source: "missed-days", message: error.message });
+  }
 
   const { preserved: valuationPreserved } = applyValuation(stocks, valuation, prevValByCode);
   // 股數事件後的估值基準標記（見 shareBasisFlag）。事件清單就是還原月桶用的那份 adjusted，
@@ -714,7 +733,7 @@ async function main() {
   // minified：全市場 ~2,200 列，縮排會讓體積翻倍
   await writeFile(FEED_FILE, JSON.stringify(feed), "utf8");
   await writeFile(ACC_FILE, JSON.stringify({ start: accumulator.start, updatedAt: now,
-    seededThrough: accumulator.seededThrough, adjusted: accumulator.adjusted || {}, stocks: accumulator.stocks }), "utf8");
+    seededThrough: accumulator.seededThrough, adjusted: accumulator.adjusted || {}, pendingDays: accumulator.pendingDays, pendingFailed: accumulator.pendingFailed, stocks: accumulator.stocks }), "utf8");
   console.log(`market-feed: ${stocks.length} rows, tradeDate ${tradeDate}, valuationDate ${valuationDate || "未取得"}, errors ${errors.length}`);
   if (errors.length) console.warn(JSON.stringify(errors, null, 2));
 }

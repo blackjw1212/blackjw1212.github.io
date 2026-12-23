@@ -302,10 +302,18 @@
 
   // 日期是含頭含尾的閉區間。缺 validUntil 代表「沒有公告截止日」而不是永久有效，
   // 照樣讓它通過，但畫面上要標出來（見 expiryLabel）。
+  // 只通過到上次核對後 STALE_DAYS 天為止：沒有截止日的優惠唯一的依據就是「那天還看得到」，
+  // 再久就沒有依據了。實測街口那筆來源網址是 7 月的活動頁，到 12 月仍被算進試算的折抵。
+  function isUnconfirmed(offer, today) {
+    if (offer.validUntil || !offer.verifiedAt) return false;
+    const age = daysBetween(offer.verifiedAt, today);
+    return age !== null && age > STALE_DAYS;
+  }
+
   function isActive(offer, today) {
     if (offer.validFrom && offer.validFrom > today) return false;
     if (offer.validUntil && offer.validUntil < today) return false;
-    return true;
+    return !isUnconfirmed(offer, today);
   }
 
   function appliesToPlatform(offer, platformId) {
@@ -318,6 +326,7 @@
   // 回傳 null 代表可用；回傳字串代表不可用的原因（要顯示給使用者看）。
   function blockReason(offer, ctx) {
     if (!appliesToPlatform(offer, ctx.platformId)) return "不適用這個平台";
+    if (isUnconfirmed(offer, ctx.today)) return `沒有公告截止日，且超過 ${STALE_DAYS} 天沒有核對`;
     if (!isActive(offer, ctx.today)) {
       return offer.validFrom && offer.validFrom > ctx.today ? "尚未開始" : "已過期";
     }

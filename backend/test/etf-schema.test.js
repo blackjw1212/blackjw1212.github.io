@@ -330,7 +330,7 @@ test("derived fields agree with the pipeline's own formulas", async () => {
       assert.equal(row.dividendCv, undefined, `${row.code}: 單位還沒對齊，不該有配息穩定度`);
       continue;
     }
-    const expectedCv = dividendCv(cvWindowAmounts(history.stocks[row.code], feed.tradeDate));
+    const expectedCv = dividendCv(cvWindowAmounts(history.stocks[row.code], row.date));
     if (expectedCv == null) {
       assert.equal(row.dividendCv, undefined, `${row.code}: cv must be absent when it cannot be computed`);
     } else {
@@ -338,7 +338,7 @@ test("derived fields agree with the pipeline's own formulas", async () => {
       checkedCv += 1;
     }
     // 波動度必須真的用比殖利率更長的窗，否則這次改動等於沒生效
-    const window = cvWindowAmounts(history.stocks[row.code], feed.tradeDate);
+    const window = cvWindowAmounts(history.stocks[row.code], row.date);
     if (row.dps && row.dps.length) {
       assert.ok(window.length >= row.dps.length, `${row.code}: CV 窗不得短於 dps 窗`);
     }
@@ -882,4 +882,23 @@ test("a fund whose unit basis is unconfirmed publishes no dividend figures", asy
   }
   const flagged = (feed.errors || []).some((e) => e.source === "etf-split-unconfirmed");
   assert.equal(flagged, broken.some(([code]) => byCode.has(code)), "errors[] 與存檔裡的斷點要說同一件事");
+});
+
+// 定義性檢查：一筆配息只能在窗口裡算一次，而且頻率說的次數要跟實際筆數合得起來。
+// 窗口左端原本是「含」的，同一天除息的基金在週年當天會多算一筆（00971 印過 12.96%）。
+test("the trailing-12-month yield never holds two events a full year apart", async () => {
+  const feed = await readJson("../../data/etf-feed.json");
+  const history = await readJson("../../data/etf-div-history.json");
+  let checked = 0;
+  for (const row of feed.stocks) {
+    if (row.yield == null || !row.dps) continue;
+    const entry = history.stocks[row.code];
+    const from = new Date(row.date + "T00:00:00Z");
+    from.setUTCFullYear(from.getUTCFullYear() - 1);
+    const minIso = from.toISOString().slice(0, 10);
+    const inside = Object.keys(entry.events).filter((ex) => ex > minIso && ex <= row.date);
+    assert.equal(row.dps.length, inside.length, `${row.code}: 近 12 個月是 ${inside.length} 次除息，feed 算了 ${row.dps.length} 次`);
+    checked += 1;
+  }
+  assert.ok(checked > 100, `只驗到 ${checked} 檔`);
 });
