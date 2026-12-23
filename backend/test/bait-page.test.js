@@ -1443,7 +1443,7 @@ test("T17：檸檬酸 0.1 M＋另三樣各 3 g 跟 T1 比；第二段固定 600 
   assert.match(bite.base, /色胺酸、味精不加/, "為什麼拿掉，要說出來");
   assert.deepEqual(t17.compare, ["T1"], "實驗組只留 T17，跟基準 T1 比（2026-10-08）");
   // 濃度改用固定的 600 g 水算，不再用「假設餌的密度接近水」
-  for (const claim of ["糖精鈉、D-山梨醇讓吳郭魚吞下去", "劑量 0.25～1 g/kg 在安全範圍內"]) {
+  for (const claim of ["糖精鈉、D-山梨醇讓吳郭魚吞下去（只有摘要）", "劑量 0.25～1 g/kg 在安全範圍內"]) {
     assert.match(tilapia.evidence.find((e) => e.claim === claim).text, /600 g 水/);
   }
   const items = plain(h.seed()).items;
@@ -1889,13 +1889,13 @@ test("排名表說明的列數跟有名次的列一致；蝦粉列只對到乾�
   assert.match(bream.ranking.layers[0].rows.find((r) => r.rank === "加乘").result, /纈胺酸/);
 });
 
-// 2026-11-14 誘食證據複查：兩份紀錄對不起來的數字，不指定對應；句尾標點完整
-test("誘食證據：酵母兩組的數字不指定對應、黑鯛秋冬那條句子收尾", async () => {
+// 2026-12-23 重讀論文 PDF：摘要與表 5 一致，討論段有一句寫反，以表格為準；句尾標點完整
+test("誘食證據：酵母兩組的數字照論文表 5、黑鯛秋冬那條句子收尾", async () => {
   const { app } = await loadPage();
   const plans = plain(app.helpers.ADDITIVES);
   const yeast = plans.find((p) => p.species === "福壽魚").evidence.find((e) => e.claim === "酵母抽出物沒有讓吳郭魚多吃");
-  assert.doesNotMatch(yeast.text, /酵母抽出物 71\.1%|全酵母 66\.6%/);
-  assert.match(yeast.text, /待再核/);
+  assert.match(yeast.text, /酵母抽出物 71\.1%、全酵母 66\.6%/);
+  assert.doesNotMatch(yeast.text, /待再核/);
   for (const p of plans) for (const e of p.evidence) assert.doesNotMatch(e.text, /[；，、]$/, p.species + "「" + e.claim + "」句子沒收尾");
 });
 
@@ -1948,4 +1948,28 @@ test("單獨一杯的原料不點名其他杯（杯數會變）；黑格練餌�
   const bite = bream.stages.find((s) => s.id === "bite").base;
   for (const g of bream.groups.filter((g) => g.stage === "bite")) assert.match(bite, new RegExp(g.id + " "), g.id + " 要寫怎麼倒");
   assert.ok(Math.abs(0.75 / 117.15 / 0.085 - 0.075) < 0.002 && Math.abs(0.75 / 117.15 / 0.11 - 0.058) < 0.002);
+});
+
+// 2026-12-23：頁面叫人去「怎麼加」看一杯能用幾次，那一欄卻沒寫；也沒說用剩的怎麼放
+test("每一杯都寫得出用幾次或何時倒掉，單次秤量跟整杯同濃度；山梨酸鉀寫明不能碰酸", async () => {
+  const { app, html } = await loadPage();
+  const plans = plain(app.helpers.ADDITIVES);
+  const made = (species, id) => plans.find((p) => p.species === species).stocks.find((s) => s.id === id).made;
+  for (const id of ["CIT", "KSO", "VAL"]) assert.match(made("福壽魚", id), /一杯用 3～4 次/, id);
+  assert.match(made("福壽魚", "CYS"), /當天溶、當天用完/);
+  for (const id of ["GLY", "VAL"]) assert.match(made("黑鯛", id), /每次倒 75 cc，一杯 8 次/, id);
+  assert.match(made("黑鯛", "GLY"), /用剩的倒掉/);
+  assert.equal(600 / 75, 8);
+  const tilapia = plans.find((p) => p.species === "福壽魚");
+  const dose = Object.fromEntries(tilapia.groups.filter((g) => g.stage === "bite").flatMap((g) => g.doses));
+  const small = { CIT: /檸檬酸 ([\d.]+) g＋/, SOR: /山梨醇 ([\d.]+) g 在 200 g/, CYS: /只溶 ([\d.]+) g 在 200 g/, KSO: /只溶 ([\d.]+) g 在 200 g/, VAL: /只溶 ([\d.]+) g 在 200 g/ };
+  for (const [id, re] of Object.entries(small)) {
+    const grams = Number(made("福壽魚", id === "SOR" ? "CIT" : id).match(re)[1]);
+    assert.ok(Math.abs(grams / 200 / (dose[id] / 600) - 1) < 0.02, id + " 單次秤量要跟整杯同濃度");
+  }
+  assert.match(made("福壽魚", "KSO"), /不要碰到檸檬酸或半胱胺酸鹽酸鹽/);
+  assert.match(tilapia.stocks.find((s) => s.id === "KSO").note, /變回山梨酸/);
+  assert.match(html, /用剩的溶液密封冷藏、儘快用完；混濁、長白色東西或有怪味就整杯倒掉/);
+  // 同樣只有摘要的兩樣，證據等級要一致
+  for (const name of ["D-山梨醇", "L-纈胺酸"]) assert.equal(tilapia.evidence.find((e) => e.claim.includes(name + "讓")).grade, "claimed", name);
 });
