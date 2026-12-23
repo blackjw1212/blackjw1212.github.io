@@ -13,57 +13,48 @@ function fullPrevious() {
     updatedAt: PREV_AT,
     eodUpdatedAt: PREV_AT,
     eod: CODES.map((code) => ({ code, name: code, close: 100, change: 1 })),
-    valuation: Object.fromEntries(CODES.map((code) => [code, { code, pe: 20 }])),
     yield10y: { date: "2026-06-26", value: 4.4, source: "prev" },
   };
 }
 
-test("total upstream failure keeps all previous eod/valuation/yield", () => {
-  const merged = mergeFeed(fullPrevious(), { eod: [], valuation: {}, yield10y: null }, NOW);
+test("total upstream failure keeps all previous eod/yield", () => {
+  const merged = mergeFeed(fullPrevious(), { eod: [], yield10y: null }, NOW);
   assert.equal(merged.eod.length, 13);
-  assert.equal(Object.keys(merged.valuation).length, 13);
   assert.deepEqual(merged.yield10y, { date: "2026-06-26", value: 4.4, source: "prev" });
   assert.equal(merged.eodUpdatedAt, PREV_AT, "stale timestamp retained when nothing fresh");
   assert.equal(merged.preserved.eod, 13);
-  assert.equal(merged.preserved.valuation, 13);
   assert.equal(merged.preserved.yield10y, 1);
 });
 
 test("partial fetch overlays fresh and preserves the rest", () => {
   const fetched = {
     eod: [{ code: "3324", name: "雙鴻", close: 995, change: 25 }],
-    valuation: { "3324": { code: "3324", pe: 28.7 } },
     yield10y: { date: "2026-06-29", value: 4.49, source: "fresh" },
   };
   const merged = mergeFeed(fullPrevious(), fetched, NOW);
   assert.equal(merged.eod.length, 13, "all codes retained");
   assert.equal(merged.eod.find((r) => r.code === "3324").close, 995, "fresh row used");
   assert.equal(merged.eod.find((r) => r.code === "2330").close, 100, "missing code kept from previous");
-  assert.equal(merged.valuation["3324"].pe, 28.7);
   assert.deepEqual(merged.yield10y, { date: "2026-06-29", value: 4.49, source: "fresh" });
   assert.equal(merged.eodUpdatedAt, PREV_AT, "not fully fresh → keep previous timestamp");
   assert.equal(merged.preserved.eod, 12);
-  assert.equal(merged.preserved.valuation, 12);
   assert.equal(merged.preserved.yield10y, 0);
 });
 
 test("full fresh fetch stamps now and preserves nothing", () => {
   const fetched = {
     eod: CODES.map((code) => ({ code, name: code, close: 200, change: -2 })),
-    valuation: Object.fromEntries(CODES.map((code) => [code, { code, pe: 18 }])),
     yield10y: { date: "2026-06-29", value: 4.49, source: "fresh" },
   };
   const merged = mergeFeed(fullPrevious(), fetched, NOW);
   assert.equal(merged.eodUpdatedAt, NOW);
   assert.equal(merged.eod[0].close, 200);
   assert.equal(merged.preserved.eod, 0);
-  assert.equal(merged.preserved.valuation, 0);
 });
 
 test("cold start with empty fetch yields empty feed and null timestamp", () => {
-  const merged = mergeFeed({}, { eod: [], valuation: {}, yield10y: null }, NOW);
+  const merged = mergeFeed({}, { eod: [], yield10y: null }, NOW);
   assert.equal(merged.eod.length, 0);
-  assert.deepEqual(merged.valuation, {});
   assert.equal(merged.yield10y, null);
   assert.equal(merged.eodUpdatedAt, null);
   assert.equal(merged.eodTradingDate, null);
@@ -92,7 +83,6 @@ test("mergeFeed dates the feed by its oldest row, never its newest", () => {
       { code: "2330", name: "台積電", close: 2290, change: -180, date: "2026-07-17" },
       { code: "2317", name: "鴻海", close: 234, change: -8.5, date: "2026-07-16" },
     ],
-    valuation: {},
     yield10y: null,
   };
   const merged = mergeFeed({}, fetched, NOW);
@@ -105,7 +95,6 @@ test("preserved stale rows drag the trading date back, because they really are s
   const previous = { ...fullPrevious(), eod: CODES.map((code) => ({ code, name: code, close: 100, change: 1, date: "2026-07-10" })) };
   const merged = mergeFeed(previous, {
     eod: [{ code: "3324", name: "雙鴻", close: 995, change: 25, date: "2026-07-17" }],
-    valuation: {},
     yield10y: null,
   }, NOW);
   // 十二列還停在 07-10，只有 3324 是 07-17。標成 07-17 等於宣稱全部都是那天的資料。
@@ -264,4 +253,10 @@ test("parseFredDgs10 takes the latest numeric row under either header and skips 
   assert.equal(latest.date, "2026-10-20", "'.' 是 FRED 的缺值，要往前找");
   assert.equal(latest.value, 4.05);
   assert.equal(parseFredDgs10("DATE,DGS10\r\n2026-10-20,4.05\r\n").value, 4.05);
+});
+
+test("the 13-stock feed carries no valuation of its own", () => {
+  // openapi 的估值要到次日才換日、又不帶日期，掛在當天收盤旁邊就是配錯日
+  const merged = mergeFeed({ ...fullPrevious(), valuation: { "2330": { code: "2330", pe: 21 } } }, { eod: [], yield10y: null }, NOW);
+  assert.equal("valuation" in merged, false, "上一份檔案留著的也不可以沿用");
 });

@@ -655,9 +655,16 @@ test("tax params freshness is detected, never silently guessed", async () => {
   assert.equal(rolled.stale, true);
   assert.match(rolled.reasons.join(""), /116/);
   // 財政部已公告新年度
-  const announced = assessFreshness({ rocYear: 115 }, now, 116);
+  const announced = assessFreshness({ rocYear: 115 }, new Date("2027-01-02T00:00:00Z"), 116);
   assert.equal(announced.stale, true);
   assert.match(announced.reasons.join(""), /已公告 116/);
+  // 年底就會公告下一年度（116 年度在 2026-12-01 公告），那時 115 還是對的，不可以說它過期
+  assert.equal(assessFreshness({ rocYear: 115, manualRocYear: 115 }, new Date("2026-12-23T00:00:00Z"), 116).stale, false);
+  // 提前核對過的欄位不再催，還沒定案的要點名
+  const ahead = { rocYear: 116, manualRocYear: 115, nextYear: { rocYear: 116, confirmed: ["deductions"], pending: ["nhi"] } };
+  assert.match(assessFreshness(ahead, new Date("2027-01-02T00:00:00Z"), 116).reasons.join(""), /nhi 尚未核對 116/);
+  ahead.nextYear.pending = [];
+  assert.equal(assessFreshness(ahead, new Date("2027-01-02T00:00:00Z"), 116).stale, false);
   // 級距換了年度、人工欄位沒跟上，要講出來
   const manual = assessFreshness({ rocYear: 116, manualRocYear: 115 }, new Date("2027-01-02T00:00:00Z"), 116);
   assert.equal(manual.stale, true);

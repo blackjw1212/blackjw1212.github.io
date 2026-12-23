@@ -15,8 +15,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const PARAMS_FILE = new URL("../data/tax-params.json", import.meta.url);
-// 財政部賦稅署新聞列表；公告標題形如「公告115年度綜合所得稅及所得基本稅額相關…」
-const MOF_NEWS_URL = "https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974?cntId=34b463dc8f1b49f29d440d92a6fd5139";
+// 財政部賦稅署新聞列表；公告標題形如「公告116年度綜合所得稅及所得基本稅額相關…」。
+// 這是單一則公告的網址、不是列表：每年 11～12 月公告下一年度時要換成新的那一則
+const MOF_NEWS_URL = "https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974?cntId=96d53b8c8d8b4d16954e5d2ffb460107";
 // 台北國稅局「適用稅率」：逐年度的累進稅率表（HTML table，非附件）
 const NTBT_RATE_URL = "https://www.ntbt.gov.tw/multiplehtml/1b82b380e1a34de9afd204d39b007db2";
 
@@ -115,14 +116,20 @@ export function assessFreshness(params, now, announcedYear) {
     if (Number.isFinite(needed) && stored < needed) {
       reasons.push(`參數為 ${stored} 年度，但目前所得年度已是 ${needed} 年度`);
     }
-    if (Number.isFinite(announcedYear) && announcedYear > stored) {
+    // 財政部每年 11～12 月就會公告**下一個**所得年度，那時手上的年度仍然是對的；
+    // 只有所得年度真的走到了、參數還停在舊的，才叫過期
+    if (Number.isFinite(announcedYear) && Number.isFinite(needed) && announcedYear > stored && needed > stored) {
       reasons.push(`財政部已公告 ${announcedYear} 年度，本站仍停在 ${stored} 年度`);
     }
     // 級距會自動換年度，抵減率、免稅額／扣除額、二代健保、最低稅負不會。
     // manualRocYear 記的是「人工核對到哪一年度」，落後就要講，不可以跟著級距一起看起來像新的
     const manual = Number(params.manualRocYear);
     if (Number.isFinite(manual) && Number.isFinite(needed) && manual < needed) {
-      reasons.push(`免稅額／扣除額等人工欄位只核對到 ${manual} 年度，尚未核對 ${needed} 年度`);
+      // nextYear 記的是提前核對過的部分：已確認的不必再催，還沒定案的要點名
+      const ahead = params.nextYear && Number(params.nextYear.rocYear) === needed ? params.nextYear : null;
+      const pending = ahead && Array.isArray(ahead.pending) ? ahead.pending : null;
+      if (!pending) reasons.push(`免稅額／扣除額等人工欄位只核對到 ${manual} 年度，尚未核對 ${needed} 年度`);
+      else if (pending.length) reasons.push(`人工欄位 ${pending.join("、")} 尚未核對 ${needed} 年度（其餘已核對）`);
     }
   }
   return { stale: reasons.length > 0, reasons, storedYear: stored, neededYear: needed, announcedYear: announcedYear ?? null };

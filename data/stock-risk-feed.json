@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-23T11:10:41.256Z",
-  "eodUpdatedAt": "2026-12-23T11:10:41.256Z",
+  "updatedAt": "2026-12-23T15:29:02.956Z",
+  "eodUpdatedAt": "2026-12-23T15:29:02.956Z",
   "eodTradingDate": "2026-12-23",
   "holdings": [
     "2330",
@@ -110,86 +110,6 @@
       "date": "2026-12-23"
     }
   ],
-  "valuation": {
-    "1519": {
-      "code": "1519",
-      "pe": 39.39,
-      "dividendYield": 1.99,
-      "pbRatio": 19.81
-    },
-    "2308": {
-      "code": "2308",
-      "pe": 31.83,
-      "dividendYield": 1.09,
-      "pbRatio": 8.65
-    },
-    "2317": {
-      "code": "2317",
-      "pe": 13.64,
-      "dividendYield": 3.18,
-      "pbRatio": 1.6
-    },
-    "2330": {
-      "code": "2330",
-      "pe": 21.83,
-      "dividendYield": 1.03,
-      "pbRatio": 7.95
-    },
-    "2356": {
-      "code": "2356",
-      "pe": 13.36,
-      "dividendYield": 4.91,
-      "pbRatio": 1.81
-    },
-    "2376": {
-      "code": "2376",
-      "pe": 7.04,
-      "dividendYield": 4.88,
-      "pbRatio": 2.23
-    },
-    "2382": {
-      "code": "2382",
-      "pe": 11.69,
-      "dividendYield": 5.45,
-      "pbRatio": 3.41
-    },
-    "3017": {
-      "code": "3017",
-      "pe": 25.92,
-      "dividendYield": 0.89,
-      "pbRatio": 13.75
-    },
-    "3231": {
-      "code": "3231",
-      "pe": 9.95,
-      "dividendYield": 3.72,
-      "pbRatio": 1.9
-    },
-    "3324": {
-      "code": "3324",
-      "pe": 17.06,
-      "dividendYield": 1.57,
-      "pbRatio": 4.75
-    },
-    "3661": {
-      "code": "3661",
-      "pe": 51.64,
-      "dividendYield": 0.7,
-      "pbRatio": 6.32
-    },
-    "6239": {
-      "code": "6239",
-      "pe": 16.72,
-      "dividendYield": 2.3,
-      "pbRatio": 2.51
-    },
-    "6669": {
-      "code": "6669",
-      "pe": 14.33,
-      "dividendYield": 10.11,
-      "pbRatio": 5.05
-    }
-  },
   "yield10y": {
     "date": "2026-12-21",
     "value": 5.02,

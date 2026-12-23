@@ -47,17 +47,8 @@ test("the feed is dated by its oldest row, never its newest", async () => {
   assert.ok(feed.eodTradingDate <= new Date().toISOString().slice(0, 10), "資料日在未來");
 });
 
-test("valuation and the 10Y yield stay inside believable bands", async () => {
+test("the 10Y yield stays inside a believable band", async () => {
   const feed = await readFeed();
-  for (const [code, entry] of Object.entries(feed.valuation || {})) {
-    assert.ok(feed.holdings.includes(code), `${code}: 有估值卻不在持股清單裡`);
-    assert.equal(entry.code, code, `${code}: 估值的 code 欄與鍵不符`);
-    for (const field of ["pe", "pbRatio", "dividendYield"]) {
-      const value = entry[field];
-      if (value == null) continue;
-      assert.ok(typeof value === "number" && value >= 0, `${code}: ${field} ${value} 是負的`);
-    }
-  }
   const y = feed.yield10y;
   if (y) {
     assert.match(y.date || "", ISO_DATE, "10Y 的資料日格式異常");

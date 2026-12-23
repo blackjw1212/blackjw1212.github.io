@@ -60,11 +60,29 @@
       "publishedAt": "2025-11-27"
     },
     {
+      "label": "財政部：公告116年度綜合所得稅及所得基本稅額相關免稅額、扣除額、課稅級距及計算退職所得定額免稅之金額（免予調整）",
+      "url": "https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974?cntId=96d53b8c8d8b4d16954e5d2ffb460107",
+      "publishedAt": "2026-12-01"
+    },
+    {
       "label": "財政部賦稅署：103-114年度綜合所得稅課稅級距一覽表（歷年對照）",
       "url": "https://www.dot.gov.tw/singlehtml/ch_65?cntId=dot_201708070011_65"
     }
   ],
-  "checkedAt": "2026-12-23T14:42:19.414Z",
-  "latestAnnouncedYear": 115,
-  "stale": false
+  "checkedAt": "2026-12-23T15:26:19.312Z",
+  "latestAnnouncedYear": 116,
+  "stale": false,
+  "nextYear": {
+    "rocYear": 116,
+    "checkedOn": "2026-12-23",
+    "confirmed": [
+      "brackets",
+      "deductions",
+      "amt"
+    ],
+    "pending": [
+      "nhi"
+    ],
+    "note": "財政部 2026-12-01 公告 116 年度綜所稅與所得基本稅額各項金額：物價漲幅 1.87%（綜所稅門檻 3%）與 6.07%（基本稅額個人門檻 10%）都未達標，免予調整，金額與 115 年度相同。健保 116 年度費率健保會建議維持現行（一般 5.17%、補充 2.11%），行政院核定公告尚未看到，列為待核對。"
+  }
 }

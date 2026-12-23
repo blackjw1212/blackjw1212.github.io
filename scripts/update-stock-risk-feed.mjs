@@ -8,8 +8,6 @@ const SOURCES = {
   twseEod: "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",
   tpexEod: "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes",
   misQuote: "https://mis.twse.com.tw/stock/api/getStockInfo.jsp",
-  twseValuation: "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL",
-  tpexValuation: "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis",
   fredCsv: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
 };
 
@@ -123,24 +121,6 @@ export async function fetchMisQuotes(codes, fetchImpl = fetch, now = new Date())
   return found;
 }
 
-function normalizeValuation(rows) {
-  if (!Array.isArray(rows)) throw new Error("Valuation payload is not an array");
-  const out = {};
-  for (const row of rows) {
-    const code = String(field(row, ["Code", "code", "SecuritiesCompanyCode"]) || "").trim();
-    if (!STOCK_CODES.has(code) || out[code]) continue;
-    const pe = parseNumber(field(row, ["PEratio", "PriceEarningRatio", "PERatio", "PER"]));
-    if (pe == null) continue;
-    const entry = { code, pe: roundNumber(pe, 2) };
-    const dividendYield = parseNumber(field(row, ["DividendYield", "YieldRatio"]));
-    const pbRatio = parseNumber(field(row, ["PBratio", "PriceBookRatio", "PBRatio"]));
-    if (dividendYield != null) entry.dividendYield = roundNumber(dividendYield, 2);
-    if (pbRatio != null) entry.pbRatio = roundNumber(pbRatio, 2);
-    out[code] = entry;
-  }
-  return out;
-}
-
 export function parseFredDgs10(csv) {
   // FRED 會回 HTTP 200 的 HTML 頁；不擋的話整頁會被當成 CSV 讀出一個假殖利率，
   // 而且因為不是 null，Treasury 備援與沿用上一份都不會觸發
@@ -205,11 +185,13 @@ async function fetchTreasury10Year() {
 }
 
 // 根因修復：上游短暫故障（TWSE OpenAPI 對 runner 回傳 HTML）時，不可用空資料覆蓋
-// 上一份好資料。逐 code 合併（previous 疊上本次成功抓到的），讓 eod/valuation 永不歸零。
+// 上一份好資料。逐 code 合併（previous 疊上本次成功抓到的），讓 eod 永不歸零。
+// 估值（PE／殖利率／PB）刻意不在這份檔案裡：openapi 那兩支要到次日才換日又不帶日期，
+// 於是前一天的 PE 掛在當天收盤旁邊（實測 2026-12-23 十三檔有十二檔對不上）。
+// 頁面的估值一律取 market-feed.json，那份有逐市場的估值日。
 export function mergeFeed(previous, fetched, now) {
   const prev = previous && typeof previous === "object" ? previous : {};
   const fetchedEod = Array.isArray(fetched.eod) ? fetched.eod : [];
-  const fetchedValuation = fetched.valuation && typeof fetched.valuation === "object" ? fetched.valuation : {};
   const fetchedYield = fetched.yield10y || null;
 
   const eodMap = {};
@@ -235,20 +217,15 @@ export function mergeFeed(previous, fetched, now) {
     return date && (!oldest || date < oldest) ? date : oldest;
   }, null);
 
-  const prevValuation = prev.valuation && typeof prev.valuation === "object" ? prev.valuation : {};
-  const valuation = { ...prevValuation, ...fetchedValuation };
-
   const yield10y = fetchedYield || prev.yield10y || null;
 
   return {
     eod,
     eodUpdatedAt,
     eodTradingDate,
-    valuation,
     yield10y,
     preserved: {
       eod: eod.length - fetchedCodes.size,
-      valuation: Object.keys(valuation).length - Object.keys(fetchedValuation).length,
       yield10y: !fetchedYield && prev.yield10y ? 1 : 0,
     },
   };
@@ -316,22 +293,6 @@ async function main() {
 
   eod.sort((a, b) => a.code.localeCompare(b.code));
 
-  // PE / 殖利率 / 股價淨值比 — 上市走 TWSE BWIBBU_ALL，上櫃(雙鴻 3324)走 TPEX peratio。
-  let valuation = {};
-  try {
-    valuation = normalizeValuation(await fetchJson(SOURCES.twseValuation));
-  } catch (error) {
-    errors.push({ source: "TWSE OpenAPI BWIBBU_ALL", message: error.message });
-  }
-  try {
-    const tpexValuation = normalizeValuation(await fetchJson(SOURCES.tpexValuation));
-    for (const [code, entry] of Object.entries(tpexValuation)) {
-      if (!valuation[code]) valuation[code] = entry;
-    }
-  } catch (error) {
-    errors.push({ source: "TPEX OpenAPI peratio analysis", message: error.message });
-  }
-
   let yield10y = null;
   try {
     yield10y = parseFredDgs10(await fetchText(SOURCES.fredCsv));
@@ -345,11 +306,11 @@ async function main() {
   }
 
   const previous = await readPreviousFeed();
-  const merged = mergeFeed(previous, { eod, valuation, yield10y }, now);
-  if (merged.preserved.eod || merged.preserved.valuation || merged.preserved.yield10y) {
+  const merged = mergeFeed(previous, { eod, yield10y }, now);
+  if (merged.preserved.eod || merged.preserved.yield10y) {
     errors.push({
       source: "feed-preservation",
-      message: `kept ${merged.preserved.eod} eod row(s), ${merged.preserved.valuation} valuation entr(ies)`
+      message: `kept ${merged.preserved.eod} eod row(s)`
         + `${merged.preserved.yield10y ? ", 1 yield10y" : ""} from previous feed due to upstream gaps`,
     });
   }
@@ -360,7 +321,6 @@ async function main() {
     eodTradingDate: merged.eodTradingDate,
     holdings: [...STOCK_CODES],
     eod: merged.eod,
-    valuation: merged.valuation,
     yield10y: merged.yield10y,
     errors,
   };
