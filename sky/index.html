@@ -164,6 +164,8 @@
     .stage-dock{padding-right:calc(min(248px,66vw) + 24px);
       padding-bottom:calc(env(safe-area-inset-bottom,0px) + 16px);gap:8px}
   }
+  .home-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:inherit;text-decoration:none}
+  .home-link:hover{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -202,6 +204,7 @@
 </div>
 
 <main>
+  <a class="home-link" href="/">&larr; 回控制台 /</a>
   <h1>星空辨識</h1>
   <p class="lede">用相機、GPS、時間與姿態感測器算出鏡頭指向天球的哪裡，把亮星疊回畫面。星表與所有運算都在本機。</p>
 
@@ -573,7 +576,9 @@
     var angles = readOrientationEvent(event);
     if (!angles) return;
     latest.orientation = angles;
+    var first = !ready.orientation;
     ready.orientation = true;
+    if (first) refreshReadiness();
   }
 
   function onMotionEvent(event) {
@@ -649,6 +654,7 @@
         // 這一頁不需要持續追蹤——精度需求是公里級，拿到一次就夠了。
         stopWatchingLocation();
         if (!settled) { settled = true; resolve(position.coords); }
+        refreshReadiness();
       }, function () {
         stopWatchingLocation();
         if (settled) return;  // 已經用舊座標開始了，定位失敗不必推翻它
@@ -935,6 +941,21 @@
 
   // 感測器授權之後的共用流程。start()（使用者按按鈕）與 tryAutoResume()（回訪自動）
   // 都走這一段，差別只在前面怎麼拿到方向權限。
+  // 開始之後還缺東西（位置沒拿到、方位晚到）時留著按鈕當「重試」；到齊了就整塊收掉。
+  // 規則：dock 可見 ⇔ 還有話要說。
+  function refreshReadiness() {
+    if (!running) return;
+    var blockers = describeBlockers(ready);
+    setState(el.permState, blockers || "相機與感測器就緒。", blockers ? "warn" : "ok");
+    el.stageDock.hidden = !blockers;
+    el.startBtn.hidden = !blockers;
+    el.startBtn.disabled = false;
+    if (blockers) el.startBtn.textContent = "重試";
+    // 只有完全成功才記旗標——有 blocker 就代表這台裝置上還缺東西，
+    // 下次自動接續也會卡在同一個地方，不如老實顯示按鈕。
+    else rememberAutostart();
+  }
+
   function runStartupChain() {
     return loadLibraries()
       .then(function () {
@@ -950,18 +971,10 @@
       .then(function () { return requestLocation(); })
       .then(function () {
         resizeCanvas();
-        var blockers = describeBlockers(ready);
-        setState(el.permState, blockers || "相機與感測器就緒。", blockers ? "warn" : "ok");
-        // 規則：dock 可見 ⇔ 還有話要說。全部到位就整塊收掉，把畫面讓給取景器；
-        // 還缺東西就留著，否則那句「還缺：…」會寫進一個看不到的元素。
         el.stageHint.hidden = true;
-        el.startBtn.hidden = true;
-        el.stageDock.hidden = !blockers;
         running = true;
         starting = false;
-        // 只有完全成功才記旗標——有 blocker 就代表這台裝置上還缺東西，
-        // 下次自動接續也會卡在同一個地方，不如老實顯示按鈕。
-        if (!blockers) rememberAutostart();
+        refreshReadiness();
         requestAnimationFrame(frame);
       });
   }
@@ -977,8 +990,21 @@
     setState(el.permState, "失敗：" + (error && error.message ? error.message : String(error)), "error");
   }
 
+  // 相機已經在跑，只補缺的那幾樣。一樣要在手勢裡先要方向權限。
+  function retryMissing() {
+    el.startBtn.disabled = true;
+    requestMotionPermissions()
+      .then(function (results) { attachSensorListeners(results); return ready.location ? null : requestLocation(); })
+      .then(refreshReadiness)
+      .catch(function (error) {
+        el.startBtn.disabled = false;
+        setState(el.permState, "失敗：" + (error && error.message ? error.message : String(error)), "error");
+      });
+  }
+
   function start() {
-    if (starting || running) return;
+    if (starting) return;
+    if (running) { retryMissing(); return; }
     starting = true;
     el.startBtn.disabled = true;
     setState(el.permState, "要求權限中…", "");
@@ -1056,7 +1082,20 @@
     catch (error) { /* 無痕視窗會丟例外，那就每次都按一下 */ }
   }
 
+  /* 等 service worker 接手之後才去抓，抓到的東西才會進快取、離線才有得用。
+     第一次來這個網站時，頁面載入完 service worker 還沒接手。 */
+  function whenCacheReady(run) {
+    var sw = navigator.serviceWorker;
+    if (!sw) return;
+    if (sw.controller) { run(); return; }
+    sw.addEventListener("controllerchange", run, { once: true });
+  }
+
   function init() {
+    // 這一頁多半在沒訊號的地方用：開過一次就要能離線用，不能等按了「開始」才下載星表
+    whenCacheReady(function () {
+      loadLibraries().then(function () { return lib.catalog.loadCatalog(); }).catch(function () {});
+    });
     el.preview = document.getElementById("preview");
     el.overlay = document.getElementById("overlay");
     el.stageHint = document.getElementById("stageHint");

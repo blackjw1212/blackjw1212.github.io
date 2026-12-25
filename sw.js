@@ -1,5 +1,5 @@
 /* BJKW Public Console — service worker */
-const VERSION = "bjkw-v18";
+const VERSION = "bjkw-v19";
 const CACHE = `bjkw-${VERSION}`;
 
 /* App shell：可導覽頁面 + 必要圖示。刻意保持輕量，不預載 512k 大圖。 */
@@ -36,13 +36,19 @@ const PRECACHE = [
   "/data/floats.json",
   // /sky/ 只放入口 HTML。星表（220 KB）與 sky/lib/*.mjs 刻意不進 PRECACHE：
   // 那會讓只想看 /stocks/ 的訪客先吞下整份星表。它們走下面既有的 cache-first
-  // 靜態資產分支，真的開這一頁時才進快取。
+  // 靜態資產分支，真的開這一頁時才進快取（頁面自己會在 service worker 接手後先抓一輪）。
   "/sky/",
   // /sonar/ 整頁就是一個 HTML，沒有資料檔也沒有函式庫；在海上沒訊號時要開得起來。
   "/sonar/",
-  // /split/ 只放入口 HTML。split/lib/*.mjs 與 worker.mjs 走 cache-first 靜態資產分支，
-  // 真的開這一頁時才進快取（同 /sky/ 的 lib）。改了它們就要 bump VERSION。
+  // /split/ 連同它的程式一起收（合計約 80 KB）：它們要到選了檔案才載入，只收入口的話
+  // 「開過一次就能離線用」不成立。改了它們就要 bump VERSION。
   "/split/",
+  "/split/worker.mjs",
+  "/split/lib/cue.mjs",
+  "/split/lib/flac.mjs",
+  "/split/lib/split.mjs",
+  "/split/lib/wav.mjs",
+  "/split/lib/zip.mjs",
   "/404.html",
   "/assets/images/site.webmanifest",
   "/assets/images/favicon.svg",
@@ -62,9 +68,11 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+  // 只清自己的舊版。同一個 origin 底下還有 transformers.js 的 `transformers-cache`
+  // （/subtitle/ 的模型，一份 700 MB 以上）；不加前綴條件的話每次升版都會把它清掉。
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith("bjkw-") && k !== CACHE).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -82,11 +90,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          // 只存成功的頁面：把 503 存進去，離線時端出來的就是那張錯誤頁
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(url.pathname, copy));
+          }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match("/404.html")))
+        // 只用路徑當 key：/stocks/?watch=… 這種分享連結離線時也找得到頁面
+        .catch(() => caches.match(url.pathname).then((hit) => hit || caches.match("/404.html")))
     );
     return;
   }
@@ -94,17 +106,18 @@ self.addEventListener("fetch", (event) => {
   // 每日 feed：network-first。這些檔一天更新多班（收盤後與盤後補抓），
   // 而頁面的 ?v=YYYY-MM-DD 只換一次；走 cache-first 會讓同一天稍後的更新
   // 到隔天才看得到。離線時仍以快取備援。
+  // key 不含 ?v=：含的話隔天離線就找不到昨天那份，而且每天多留一份（約 0.9 MB）。
   if (url.pathname.startsWith("/data/")) {
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok && res.type === "basic") {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
+            caches.open(CACHE).then((c) => c.put(url.pathname, copy));
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(url.pathname))
     );
     return;
   }

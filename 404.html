@@ -20,8 +20,12 @@
 <body>
 <main>
   <h1>404</h1>
-  <p>這個頁面不存在。請回到保留的入口。</p>
+  <p id="why">這個頁面不存在。請回到保留的入口。</p>
   <a href="/">回到 BJKW 控制台</a>
 </main>
+<script>
+  // service worker 離線時也會端出這一頁，那不代表網頁不存在
+  if (navigator.onLine === false) document.getElementById("why").textContent = "目前離線，而這一頁還沒有存在這台裝置上。連上網路後再開一次。";
+</script>
 </body>
 </html>

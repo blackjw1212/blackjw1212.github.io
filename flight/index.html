@@ -30,7 +30,7 @@
      select 的選單、number 的微調鈕與捲軸同理。 */
   color-scheme:dark;
   --ink:#0E1621; --panel:#16222F; --panel2:#1C2B3A; --line:#2B3C4E;
-  --text:#E6EDF3; --dim:#8FA3B5; --dimmer:#63788B;
+  --text:#E6EDF3; --dim:#8FA3B5; --dimmer:#7A8FA2;
   --amber:#F0B429; --green:#35B37E; --red:#E5544B; --blue:#5AA9E6; --violet:#9A7FD1;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Roboto Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
@@ -82,6 +82,7 @@ button.btn:active{transform:translateY(1px)}
 .leg-date{font-family:var(--mono);font-size:11px;color:var(--dim);margin-left:auto;text-align:right}
 .leg-body{padding:10px 12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .lnk{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:4px;padding:5px 8px;text-decoration:none;color:var(--text);background:#0B131C;cursor:pointer;display:inline-block}
+[hidden]{display:none !important}
 .lnk:hover{border-color:var(--amber);color:var(--amber)}
 .px{width:112px!important;font-family:var(--mono);font-size:13px}
 .tagrow{display:flex;gap:6px;flex-wrap:wrap}
@@ -139,7 +140,7 @@ th{color:var(--dim);font-weight:500;font-size:10.5px;letter-spacing:.08em}
 .air-n{font-size:13.5px;font-weight:600;min-width:96px}
 .air .px{width:96px!important}
 footer{color:var(--dimmer);font-size:11.5px;font-family:var(--mono);text-align:center;padding:26px 0 10px;border-top:1px solid var(--line);margin-top:30px}
-.saveflag{position:fixed;bottom:14px;right:14px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-family:var(--mono);font-size:11px;color:var(--dim);z-index:30}
+.saveflag{position:fixed;bottom:14px;right:14px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-family:var(--mono);font-size:11px;color:var(--dim);z-index:30;pointer-events:none}
 svg.spark{width:100%;height:120px;display:block}
 #urlbox{position:fixed;inset:auto 0 0 0;background:var(--panel2);border-top:1px solid var(--amber);padding:12px 14px;z-index:40;display:none}
 #urlbox.on{display:block}
@@ -174,12 +175,25 @@ svg.spark{width:100%;height:120px;display:block}
 /* 再窄就連兩欄都不夠：305px 扣掉 wrap 與 card 的 padding 後每欄只剩 119px，
    日期欄位塞不下。收單欄。 */
 @media(max-width:360px){.grid{grid-template-columns:1fr}}
+  .home-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:var(--dim);text-decoration:none}
+  .home-link:hover{text-decoration:underline}
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .tabbtn{min-height:44px}
+    button.btn,button.sm,select,textarea,input:not([type=checkbox]){min-height:44px}
+    select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+    .lnk{min-height:44px;display:inline-flex;align-items:center}
+    .chk{min-height:44px;padding:0}
+    .chk input{width:22px;height:22px}
+  }
 </style>
 </head>
 <body>
 
 <header class="board">
   <div class="board-inner">
+    <a class="home-link" href="/">&larr; 回控制台 /</a>
     <div class="eyebrow">Total cost console</div>
     <h1>機票總成本</h1>
     <p class="sub">不猜價格。你負責查，它負責把票價、行李、附加費、交通與轉機風險加成同一個數字，然後給你「買」或「等」。</p>
@@ -209,16 +223,16 @@ svg.spark{width:100%;height:120px;display:block}
   <h2>航段</h2>
   <div class="card">
     <div class="grid">
-      <div class="f"><label>出發機場</label><div class="ac"><input id="from" autocomplete="off" placeholder="打「桃園」「Taipei」或 TPE"><div class="acbox" id="fromBox"></div></div><div class="acname" id="fromName"></div></div>
-      <div class="f"><label>目的機場</label><div class="ac"><input id="to" autocomplete="off" placeholder="打「東京」「Tokyo」或 NRT"><div class="acbox" id="toBox"></div></div><div class="acname" id="toName"></div></div>
-      <div class="f"><label>出發日</label><input id="dep" type="date"></div>
-      <div class="f"><label>回程日（單程留空）</label><input id="ret" type="date"></div>
-      <div class="f"><label>日期彈性（±天）</label><input id="flex" type="number" inputmode="numeric" value="2" min="0" max="14"></div>
-      <div class="f"><label>人數</label><input id="pax" type="number" inputmode="numeric" value="1" min="1" max="9"></div>
-      <div class="f"><label>艙等</label><select id="cabin">
+      <div class="f"><label for="from">出發機場</label><div class="ac"><input id="from" autocomplete="off" placeholder="打「桃園」「Taipei」或 TPE"><div class="acbox" id="fromBox"></div></div><div class="acname" id="fromName"></div></div>
+      <div class="f"><label for="to">目的機場</label><div class="ac"><input id="to" autocomplete="off" placeholder="打「東京」「Tokyo」或 NRT"><div class="acbox" id="toBox"></div></div><div class="acname" id="toName"></div></div>
+      <div class="f"><label for="dep">出發日</label><input id="dep" type="date"></div>
+      <div class="f"><label for="ret">回程日（單程留空）</label><input id="ret" type="date"></div>
+      <div class="f"><label for="flex">日期彈性（±天）</label><input id="flex" type="number" inputmode="numeric" value="2" min="0" max="14"></div>
+      <div class="f"><label for="pax">人數</label><input id="pax" type="number" inputmode="numeric" value="1" min="1" max="9"></div>
+      <div class="f"><label for="cabin">艙等</label><select id="cabin">
         <option value="economy">經濟艙</option><option value="premiumeconomy">豪華經濟艙</option>
         <option value="business">商務艙</option><option value="first">頭等艙</option></select></div>
-      <div class="f"><label>刷卡外幣手續費 %</label><input id="cardFee" type="number" inputmode="decimal" value="1.5" step="0.1"></div>
+      <div class="f"><label for="cardFee">刷卡外幣手續費 %</label><input id="cardFee" type="number" inputmode="decimal" value="1.5" step="0.1"></div>
     </div>
   </div>
 
@@ -227,7 +241,7 @@ svg.spark{width:100%;height:120px;display:block}
     <label class="chk"><input type="checkbox" id="okLcc"><span>接受廉價航空（票價不含行李、選位、餐點，需另計）</span></label>
     <label class="chk"><input type="checkbox" id="okRed"><span>接受紅眼／深夜抵達（可能多一晚住宿或機場過夜）</span></label>
     <label class="chk"><input type="checkbox" id="okSelf"><span>接受自行轉機／分開出票（行李通常無法直掛，延誤不受保障）</span></label>
-    <div class="f" style="margin-top:8px"><label>其他限制（簽證、假期、必須抵達時間…）</label><textarea id="limits" placeholder="例：9/8 前必須回到台灣；不接受在中國轉機"></textarea></div>
+    <div class="f" style="margin-top:8px"><label for="limits">其他限制（簽證、假期、必須抵達時間…）</label><textarea id="limits" placeholder="例：9/8 前必須回到台灣；不接受在中國轉機"></textarea></div>
   </div>
   <div class="row"><button class="btn" id="goMatrix">產生查價清單 →</button><button class="btn ghost" id="resetAll">清除全部資料</button></div>
 </section>
@@ -250,7 +264,7 @@ svg.spark{width:100%;height:120px;display:block}
 
 <section class="tab" id="t6">
   <h2>航空公司官網</h2>
-  <p class="note">OTA 的價格是導引價，官網才是最終結帳價。這裡依目的地列出實際在飛這條線的航空公司，把官網查到的每人票價填進去 —— 填完可以一鍵變成方案。按「網址」會在頁面內給出該家的官網與 Google Flights 網址，複製後貼到瀏覽器，不會自動開新分頁。</p>
+  <p class="note">OTA 的價格是導引價，官網才是最終結帳價。這裡依目的地所在區域列出常見的航空公司（不代表每家都飛這條航線），把官網查到的每人票價填進去 —— 填完可以一鍵變成方案。按「網址」會在頁面內給出該家的官網與 Google Flights 網址，複製後貼到瀏覽器，不會自動開新分頁。</p>
   <div id="airlines"></div>
   <h2>區域型 OTA</h2>
   <div class="card" id="otas"></div>
@@ -270,8 +284,8 @@ svg.spark{width:100%;height:120px;display:block}
   <div class="card">
     <p class="note">沒有可靠的歷史資料就不要填 —— 空著會顯示「資料不足」，而不是編一個給你。你可以在 Google Flights 的日期網格或 Skyscanner 整月檢視上看出這條航線的常見區間。</p>
     <div class="grid">
-      <div class="f"><label>觀察到的低價（每人票面 NT$）</label><input id="anchorLow" type="number" inputmode="numeric"></div>
-      <div class="f"><label>觀察到的常見價（每人票面 NT$）</label><input id="anchorMid" type="number" inputmode="numeric"></div>
+      <div class="f"><label for="anchorLow">觀察到的低價（每人票面 NT$）</label><input id="anchorLow" type="number" inputmode="numeric"></div>
+      <div class="f"><label for="anchorMid">觀察到的常見價（每人票面 NT$）</label><input id="anchorMid" type="number" inputmode="numeric"></div>
     </div>
   </div>
   <h2>買，還是等</h2>
@@ -284,9 +298,9 @@ svg.spark{width:100%;height:120px;display:block}
   <h2>價格紀錄</h2>
   <div class="card">
     <div class="grid3">
-      <div class="f"><label>日期</label><input id="logDate" type="date"></div>
-      <div class="f"><label>方案／說明</label><input id="logName" placeholder="長榮官網 9/3"></div>
-      <div class="f"><label>總成本 NT$</label><input id="logVal" type="number" inputmode="numeric"></div>
+      <div class="f"><label for="logDate">日期</label><input id="logDate" type="date"></div>
+      <div class="f"><label for="logName">方案／說明</label><input id="logName" placeholder="長榮官網 9/3"></div>
+      <div class="f"><label for="logVal">總成本 NT$</label><input id="logVal" type="number" inputmode="numeric"></div>
     </div>
     <div class="row" style="margin-top:10px"><button class="btn" id="addLog">記一筆</button></div>
   </div>
@@ -417,12 +431,13 @@ const MEM={};
 const store={
   get:function(k){try{var v=localStorage.getItem(k);return Promise.resolve(v==null?null:{key:k,value:v})}
     catch(e){return Promise.resolve(MEM[k]==null?null:{key:k,value:MEM[k]})}},
-  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){MEM[k]=v}return Promise.resolve({key:k,value:v})},
+  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){MEM[k]=v;return Promise.reject(e)}return Promise.resolve({key:k,value:v})},
   del:function(k){try{localStorage.removeItem(k)}catch(e){delete MEM[k]}return Promise.resolve({key:k,deleted:true})}
 };
 
 /* ---------- state ---------- */
-function blank(){return{trip:{},flags:{},checks:{},prices:{},arb:{},plans:[],log:[],anchor:{},air:{}}}
+// 起始值要跟 HTML 欄位的 value 一致：畫面寫著 1.5%／±2 天，算的時候就要真的用到
+function blank(){return{trip:{flex:'2',pax:'1',cabin:'economy',cardFee:'1.5'},flags:{},checks:{},prices:{},arb:{},plans:[],log:[],anchor:{},air:{}}}
 let S=blank();
 
 async function persist(){
@@ -434,7 +449,7 @@ async function persist(){
 const save=(()=>{let t;return()=>{clearTimeout(t);t=setTimeout(persist,500)}})();
 async function restore(){
   try{const r=await store.get(KEY);
-    if(r&&r.value){S=Object.assign(blank(),JSON.parse(r.value));hydrate();$('#saveflag').textContent='已載入上次資料';return}}
+    if(r&&r.value){const o=JSON.parse(r.value),b=blank();S=Object.assign({},b,o,{trip:Object.assign({},b.trip,o.trip)});hydrate();$('#saveflag').textContent='已載入上次資料';return}}
   catch(e){}
   $('#saveflag').textContent='新的工作階段';
 }
@@ -636,6 +651,11 @@ function renderArb(){
 // 把兩三條網址塞進 data- 屬性要跳脫兩層（HTML 屬性 + 網址本身的 & 與引號），
 // 是自找的 bug；每次 render 重建這張表比較單純。
 let AIR_URLS={};
+function airBestHtml(){
+  const vals=Object.keys(S.air).map(k=>[k,Number(S.air[k]&&S.air[k].p)]).filter(x=>x[1]>0).sort((a,b)=>a[1]-b[1]);
+  return vals.length?'<div class="verdict v-green"><div class="v-head">官網最低：'+esc(vals[0][0])+'　'+NT(vals[0][1])+'／人</div>'+
+    (vals.length>1?'<div class="subtle">次低 '+esc(vals[1][0])+' '+NT(vals[1][1])+'　·　已登記 '+vals.length+' 家</div>':'')+'</div>':'';
+}
 function renderAirlines(){
   AIR_URLS={};
   const o=(S.trip.from||'').toUpperCase(), d=(S.trip.to||'').toUpperCase();
@@ -647,7 +667,7 @@ function renderAirlines(){
   if(!groups.length)groups=[['台灣籍航空',CARRIERS.TW],['主要國際航空',CARRIERS.SEA.slice(0,4).concat(CARRIERS.NA.slice(0,3),CARRIERS.EU.slice(0,3))]];
 
   let html='';
-  if(!d)html+='<div class="warn">還沒填目的地機場，先列出台灣籍航空。填好之後這裡會換成實際在飛那條線的航空公司。</div>';
+  if(!d)html+='<div class="warn">還沒填目的地機場，先列出台灣籍航空。填好之後這裡會換成那個區域常見的航空公司。</div>';
   else if(!reg)html+='<div class="warn">'+d+' 不在內建的航線對照表裡，先列出台灣籍與主要國際航空。你也可以用最下面的欄位自己加。</div>';
 
   groups.forEach(g=>{
@@ -659,7 +679,7 @@ function renderAirlines(){
       return '<div class="air"><span class="air-n">'+c[0]+'</span>'+
         '<button class="lnk" data-airurl="'+esc(k)+'">網址</button>'+
         '<input class="px" type="number" inputmode="numeric" placeholder="官網價/人" data-air="'+esc(k)+'" value="'+esc(v.p||'')+'">'+
-        (v.p?'<button class="lnk" data-mk="'+esc(k)+'|'+esc(c[0])+'">建立方案</button>':'')+
+        '<button class="lnk" data-mk="'+esc(k)+'" data-mkn="'+esc(c[0])+'"'+(v.p?'':' hidden')+'>建立方案</button>'+
         '</div>';
     }).join('')+'</div>';
   });
@@ -671,15 +691,11 @@ function renderAirlines(){
   const custom=Object.keys(S.air).filter(k=>S.air[k]&&S.air[k].custom);
   if(custom.length)html+='<div style="margin-top:8px">'+custom.map(k=>
     '<div class="air"><span class="air-n">'+esc(k)+'</span><span class="subtle">'+NT(S.air[k].p)+'／人</span>'+
-    '<button class="lnk" data-mk="'+esc(k)+'|'+esc(k)+'">建立方案</button>'+
+    '<button class="lnk" data-mk="'+esc(k)+'" data-mkn="'+esc(k)+'">建立方案</button>'+
     '<button class="lnk" data-rm="'+esc(k)+'">刪</button></div>').join('')+'</div>';
   html+='</div>';
 
-  const vals=Object.keys(S.air).map(k=>[k,Number(S.air[k]&&S.air[k].p)]).filter(x=>x[1]>0).sort((a,b)=>a[1]-b[1]);
-  if(vals.length)html='<div class="verdict v-green"><div class="v-head">官網最低：'+esc(vals[0][0])+'　'+NT(vals[0][1])+'／人</div>'+
-    (vals.length>1?'<div class="subtle">次低 '+esc(vals[1][0])+' '+NT(vals[1][1])+'　·　已登記 '+vals.length+' 家</div>':'')+'</div>'+html;
-
-  $('#airlines').innerHTML=html;
+  $('#airlines').innerHTML='<div id="airBest">'+airBestHtml()+'</div>'+html;
   // 名稱仍然列出來（要知道有哪幾家），但只有一顆按鈕負責給網址。
   $('#otas').innerHTML='<div class="row"><button class="lnk" data-otaurl="1">網址</button>'+
     '<span class="subtle" style="flex:1;min-width:140px">'+OTAS.map(t=>esc(t[0])).join('、')+'</span></div>';
@@ -694,11 +710,12 @@ function renderAirlines(){
   });
   $$('[data-air]').forEach(el=>el.oninput=()=>{
     const k=el.dataset.air;S.air[k]=Object.assign({},S.air[k],{p:el.value});save();meta();
+    // 就地更新，不在失焦時整份重畫——重畫會讓「填完價格直接點別的按鈕」的那一下落空
+    el.parentNode.querySelector('[data-mk]').hidden=!el.value;
+    $('#airBest').innerHTML=airBestHtml();
   });
-  $$('[data-air]').forEach(el=>el.onblur=()=>renderAirlines());
   $$('[data-mk]').forEach(b=>b.onclick=()=>{
-    const p=b.dataset.mk.split('|');
-    newPlanFrom(p[1],Number(S.air[p[0]].p)||0);
+    newPlanFrom(b.dataset.mkn,Number(S.air[b.dataset.mk].p)||0);
   });
   $$('[data-rm]').forEach(b=>b.onclick=()=>{delete S.air[b.dataset.rm];renderAirlines();save();meta()});
   const ab=$('#airAddBtn');
@@ -761,66 +778,77 @@ function riskLabel(p){
 function ranked(){
   return S.plans.map((p,i)=>Object.assign({i,p},calc(p))).filter(x=>x.total>0).sort((a,b)=>a.adj-b.adj);
 }
+function planHtml(p,i){
+  const c=calc(p), r=riskLabel(p), m=mct(p);
+  const tot=Math.max(1,c.parts.fare+c.parts.bag+c.parts.fee+c.parts.move+c.parts.risk);
+  const w=v=>(v/tot*100).toFixed(1)+'%';
+  const cb=(k,l)=>'<label class="chk"><input type="checkbox" data-p="'+i+'" data-k="'+k+'" '+(p[k]?'checked':'')+'><span>'+l+'</span></label>';
+  const num=(k,l)=>'<div class="f"><label>'+l+'</label><input aria-label="'+l+'" type="number" inputmode="numeric" data-p="'+i+'" data-k="'+k+'" value="'+(p[k]||'')+'"></div>';
+  const opt=(v,t)=>'<option value="'+v+'" '+(p.tkt===v?'selected':'')+'>'+t+'</option>';
+  const ropt=v=>'<option '+(p.refund===v?'selected':'')+'>'+v+'</option>';
+  return '<div class="plan"><div class="plan-top">'+
+    '<input data-p="'+i+'" data-k="name" value="'+esc(p.name)+'">'+
+    '<span data-live class="badge '+r.cls+'">風險 '+r.k+'</span>'+
+    '<button class="btn ghost sm" data-del="'+i+'">刪</button></div><div class="plan-body">'+
+    '<div class="grid"><div class="f"><label>航空公司／航班</label><input aria-label="航空公司／航班" data-p="'+i+'" data-k="airline" value="'+esc(p.airline)+'" placeholder="BR198 / 長榮"></div>'+
+    '<div class="f"><label>購買平台</label><input aria-label="購買平台" data-p="'+i+'" data-k="buyAt" value="'+esc(p.buyAt)+'"></div></div>'+
+    '<div class="grid" style="margin-top:8px"><div class="f"><label>票務型態</label><select aria-label="票務型態" data-p="'+i+'" data-k="tkt">'+
+      opt('single','單一票號（含轉機）')+opt('alliance','聯程／同盟聯運')+opt('separate','分開出票／Self-transfer')+'</select></div>'+
+    '<div class="f"><label>退改條件</label><select aria-label="退改條件" data-p="'+i+'" data-k="refund">'+
+      ropt('不可退')+ropt('可退需手續費')+ropt('可免費改期')+ropt('全額可退')+ropt('未確認')+'</select></div></div>'+
+    '<div class="costbar" data-live><i class="seg-fare" style="width:'+w(c.parts.fare)+'"></i><i class="seg-bag" style="width:'+w(c.parts.bag)+'"></i>'+
+      '<i class="seg-fee" style="width:'+w(c.parts.fee)+'"></i><i class="seg-move" style="width:'+w(c.parts.move)+'"></i>'+
+      '<i class="seg-risk" style="width:'+w(c.parts.risk)+'"></i></div>'+
+    '<div class="legend"><span><i class="seg-fare"></i>票價＋稅</span><span><i class="seg-bag"></i>行李</span>'+
+      '<span><i class="seg-fee"></i>選位／手續／刷卡</span><span><i class="seg-move"></i>交通住宿簽證</span>'+
+      '<span><i class="seg-risk"></i>風險成本</span></div>'+
+    '<div data-live style="margin:10px 0 2px"><span class="total">'+NT(c.adj)+'</span> <span class="subtle">風險調整後總成本 · '+c.pax+' 人</span></div>'+
+    '<div class="subtle" data-live>實付 '+NT(c.total)+'　＋　風險成本 '+NT(c.riskCost)+'　／　每人 '+NT(c.per)+'</div>'+
+    '<details class="sub-d"><summary>費用明細（每人 NT$）</summary><div class="grid3" style="margin-top:8px">'+
+      num('fare','票價')+num('tax','稅金與燃油')+num('bag','託運行李')+num('seat','選位')+
+      num('ota','OTA 手續費')+num('move','機場來回交通')+num('stay','額外住宿')+num('visa','簽證／過境')+
+    '</div><p class="note" data-live>刷卡外幣手續費 '+(Number(S.trip.cardFee)||0)+'% 自動加計 '+NT(c.pay)+'／人。</p></details>'+
+    '<details class="sub-d"'+(p.tkt==='separate'?' open':'')+'><summary>轉機與風險</summary>'+
+      '<div class="grid" style="margin-top:8px">'+num('layover','轉機時間（分鐘）')+
+      '<div class="f"><label>建議 / 安全緩衝</label><input aria-label="建議 / 安全緩衝" value="'+m.min+' / '+m.safe+' 分" disabled></div></div>'+
+      cb('intl','國際線轉機（需通關流程）')+cb('claim','需提領行李重掛')+cb('recheck','需重新 Check-in')+
+      cb('immig','需入境或過境查驗')+cb('term','需更換航廈')+cb('sec','需重新安檢')+
+      (p.tkt==='separate'?'<div class="grid" style="margin-top:8px">'+
+        '<div class="f"><label>銜接失敗率 %（估計，可改）</label><input aria-label="銜接失敗率 %（估計，可改）" type="number" inputmode="decimal" data-p="'+i+'" data-k="failRate" value="'+(p.failRate==null||p.failRate===''?autoFail(p):p.failRate)+'"></div>'+
+        '<div class="f"><label>失敗時重買成本／人 NT$</label><input aria-label="失敗時重買成本／人 NT$" type="number" inputmode="numeric" data-p="'+i+'" data-k="rebuy" value="'+(p.rebuy==null||p.rebuy===''?Math.round((Number(p.fare)||0)*1.8+3000):p.rebuy)+'"></div></div>':'')+
+      '<p class="note" data-live>'+r.why+'。'+(p.tkt==='separate'?'風險成本＝失敗率 × 重買成本，已計入上方總額。':'風險成本以 0 計入。')+'</p></details>'+
+    '<details class="sub-d"><summary>未確認項目</summary>'+
+      '<textarea data-p="'+i+'" data-k="unsure" placeholder="例：行李費未在結帳頁確認；OTA 退改規則未查">'+esc(p.unsure)+'</textarea>'+
+      '<p class="note">寫在這裡的項目會標進最後的摘要，提醒你這個總價還沒被驗證完。</p></details>'+
+    '</div></div>';
+}
+// 只換算出來的那幾塊，以及還沒被手動改過的預設值（失敗率、重買成本）
+function patchPlan(i){
+  const card=$$('#plans .plan')[i], tmp=document.createElement('div');
+  tmp.innerHTML=planHtml(S.plans[i],i);
+  const live=Array.from(tmp.querySelectorAll('[data-live]'));
+  card.querySelectorAll('[data-live]').forEach((el,j)=>el.replaceWith(live[j]));
+  const fresh=tmp.querySelectorAll('input');
+  card.querySelectorAll('input').forEach((el,j)=>{
+    if(el!==document.activeElement&&el.type!=='checkbox'&&el.value!==fresh[j].value)el.value=fresh[j].value;
+  });
+}
 function renderPlans(){
   if(!S.plans.length){$('#plans').innerHTML='<div class="empty">還沒有方案。在「官網報價」填一個價格後按「建立方案」，或直接按上面新增。</div>';return}
-  $('#plans').innerHTML=S.plans.map((p,i)=>{
-    const c=calc(p), r=riskLabel(p), m=mct(p);
-    const tot=Math.max(1,c.parts.fare+c.parts.bag+c.parts.fee+c.parts.move+c.parts.risk);
-    const w=v=>(v/tot*100).toFixed(1)+'%';
-    const cb=(k,l)=>'<label class="chk"><input type="checkbox" data-p="'+i+'" data-k="'+k+'" '+(p[k]?'checked':'')+'><span>'+l+'</span></label>';
-    const num=(k,l)=>'<div class="f"><label>'+l+'</label><input type="number" inputmode="numeric" data-p="'+i+'" data-k="'+k+'" value="'+(p[k]||'')+'"></div>';
-    const opt=(v,t)=>'<option value="'+v+'" '+(p.tkt===v?'selected':'')+'>'+t+'</option>';
-    const ropt=v=>'<option '+(p.refund===v?'selected':'')+'>'+v+'</option>';
-    return '<div class="plan"><div class="plan-top">'+
-      '<input data-p="'+i+'" data-k="name" value="'+esc(p.name)+'">'+
-      '<span class="badge '+r.cls+'">風險 '+r.k+'</span>'+
-      '<button class="btn ghost sm" data-del="'+i+'">刪</button></div><div class="plan-body">'+
-      '<div class="grid"><div class="f"><label>航空公司／航班</label><input data-p="'+i+'" data-k="airline" value="'+esc(p.airline)+'" placeholder="BR198 / 長榮"></div>'+
-      '<div class="f"><label>購買平台</label><input data-p="'+i+'" data-k="buyAt" value="'+esc(p.buyAt)+'"></div></div>'+
-      '<div class="grid" style="margin-top:8px"><div class="f"><label>票務型態</label><select data-p="'+i+'" data-k="tkt">'+
-        opt('single','單一票號（含轉機）')+opt('alliance','聯程／同盟聯運')+opt('separate','分開出票／Self-transfer')+'</select></div>'+
-      '<div class="f"><label>退改條件</label><select data-p="'+i+'" data-k="refund">'+
-        ropt('不可退')+ropt('可退需手續費')+ropt('可免費改期')+ropt('全額可退')+ropt('未確認')+'</select></div></div>'+
-      '<div class="costbar"><i class="seg-fare" style="width:'+w(c.parts.fare)+'"></i><i class="seg-bag" style="width:'+w(c.parts.bag)+'"></i>'+
-        '<i class="seg-fee" style="width:'+w(c.parts.fee)+'"></i><i class="seg-move" style="width:'+w(c.parts.move)+'"></i>'+
-        '<i class="seg-risk" style="width:'+w(c.parts.risk)+'"></i></div>'+
-      '<div class="legend"><span><i class="seg-fare"></i>票價＋稅</span><span><i class="seg-bag"></i>行李</span>'+
-        '<span><i class="seg-fee"></i>選位／手續／刷卡</span><span><i class="seg-move"></i>交通住宿簽證</span>'+
-        '<span><i class="seg-risk"></i>風險成本</span></div>'+
-      '<div style="margin:10px 0 2px"><span class="total">'+NT(c.adj)+'</span> <span class="subtle">風險調整後總成本 · '+c.pax+' 人</span></div>'+
-      '<div class="subtle">實付 '+NT(c.total)+'　＋　風險成本 '+NT(c.riskCost)+'　／　每人 '+NT(c.per)+'</div>'+
-      '<details class="sub-d"><summary>費用明細（每人 NT$）</summary><div class="grid3" style="margin-top:8px">'+
-        num('fare','票價')+num('tax','稅金與燃油')+num('bag','託運行李')+num('seat','選位')+
-        num('ota','OTA 手續費')+num('move','機場來回交通')+num('stay','額外住宿')+num('visa','簽證／過境')+
-      '</div><p class="note">刷卡外幣手續費 '+(Number(S.trip.cardFee)||0)+'% 自動加計 '+NT(c.pay)+'／人。</p></details>'+
-      '<details class="sub-d"'+(p.tkt==='separate'?' open':'')+'><summary>轉機與風險</summary>'+
-        '<div class="grid" style="margin-top:8px">'+num('layover','轉機時間（分鐘）')+
-        '<div class="f"><label>建議 / 安全緩衝</label><input value="'+m.min+' / '+m.safe+' 分" disabled></div></div>'+
-        cb('intl','國際線轉機（需通關流程）')+cb('claim','需提領行李重掛')+cb('recheck','需重新 Check-in')+
-        cb('immig','需入境或過境查驗')+cb('term','需更換航廈')+cb('sec','需重新安檢')+
-        (p.tkt==='separate'?'<div class="grid" style="margin-top:8px">'+
-          '<div class="f"><label>銜接失敗率 %（估計，可改）</label><input type="number" inputmode="decimal" data-p="'+i+'" data-k="failRate" value="'+(p.failRate==null||p.failRate===''?autoFail(p):p.failRate)+'"></div>'+
-          '<div class="f"><label>失敗時重買成本／人 NT$</label><input type="number" inputmode="numeric" data-p="'+i+'" data-k="rebuy" value="'+(p.rebuy==null||p.rebuy===''?Math.round((Number(p.fare)||0)*1.8+3000):p.rebuy)+'"></div></div>':'')+
-        '<p class="note">'+r.why+'。'+(p.tkt==='separate'?'風險成本＝失敗率 × 重買成本，已計入上方總額。':'風險成本以 0 計入。')+'</p></details>'+
-      '<details class="sub-d"><summary>未確認項目</summary>'+
-        '<textarea data-p="'+i+'" data-k="unsure" placeholder="例：行李費未在結帳頁確認；OTA 退改規則未查">'+esc(p.unsure)+'</textarea>'+
-        '<p class="note">寫在這裡的項目會標進最後的摘要，提醒你這個總價還沒被驗證完。</p></details>'+
-      '</div></div>';
-  }).join('');
-
-  const RE=['fare','tax','bag','seat','ota','move','stay','visa','layover','failRate','rebuy','tkt','intl','claim','recheck','immig','term','sec'];
+  $('#plans').innerHTML=S.plans.map(planHtml).join('');
   $$('[data-p]').forEach(el=>{
     const i=+el.dataset.p, k=el.dataset.k;
-    const ev=(el.type==='checkbox'||el.tagName==='SELECT')?'change':'input';
-    el.addEventListener(ev,()=>{
+    // 勾選框與下拉會增減欄位，要整張重畫；打字的欄位只更新算出來的數字，不重建輸入框——
+    // 重建的話每打一個字就失焦、「費用明細」收起來，12345 只記得到 1
+    const structural=el.type==='checkbox'||el.tagName==='SELECT';
+    el.addEventListener(structural?'change':'input',()=>{
       S.plans[i][k]=el.type==='checkbox'?el.checked:el.value;
       save();meta();
-      if(RE.includes(k)){
-        const a=document.activeElement, id=(a&&a.dataset&&a.dataset.p!=null)?[a.dataset.p,a.dataset.k]:null;
-        renderPlans();
-        if(id){const b=$('[data-p="'+id[0]+'"][data-k="'+id[1]+'"]');
-          if(b){b.focus();try{b.setSelectionRange(b.value.length,b.value.length)}catch(e){}}}
-      }
+      if(!structural){patchPlan(i);return}
+      const open=$$('#plans details').map(d=>d.open);
+      renderPlans();
+      $$('#plans details').forEach((d,j)=>{if(open[j])d.open=true});
+      const b=$('[data-p="'+i+'"][data-k="'+k+'"]');if(b)b.focus();
     });
   });
   $$('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('刪除這個方案？')){S.plans.splice(+b.dataset.del,1);renderPlans();save();meta()}});
@@ -831,7 +859,7 @@ function renderRank(){
   const r=ranked();
   if(!r.length){$('#rank').innerHTML='<div class="empty">先建立至少一個有票價的方案。</div>';return}
   const best=r[0], cheapest=r.slice().sort((a,b)=>a.total-b.total)[0];
-  const safe=r.find(x=>['低','中低'].includes(riskLabel(x.p).k));
+  const safe=r.find(x=>x.p.tkt!=='separate'&&riskLabel(x.p).k==='低');
   let h='<div class="scroll"><table><tr><th>方案</th><th>票價+稅</th><th>行李</th><th>其他費</th><th>交通</th><th>實付</th><th>風險</th><th>風險調整後</th></tr>'+
     r.map(x=>'<tr><td>'+esc(x.p.name)+(x.p.unsure?' <span class="badge b-dim">未確認</span>':'')+'</td><td>'+NT(x.parts.fare)+'</td><td>'+NT(x.parts.bag)+
     '</td><td>'+NT(x.parts.fee)+'</td><td>'+NT(x.parts.move)+'</td><td>'+NT(x.total)+'</td><td>'+riskLabel(x.p).k+'</td><td><b>'+NT(x.adj)+'</b></td></tr>').join('')+'</table></div>';
@@ -857,8 +885,8 @@ function renderDecide(){
   const pax=Number(S.trip.pax)||1, nowFare=Number(r[0].p.fare)||0;
   const lo=Number(S.anchor.anchorLow)||0, mid=Number(S.anchor.anchorMid)||0;
   let cls='v-amber', head='🟡 建議持續監控', body=[], phase;
-  if(d<0)phase='出發日已過。';
-  else if(d<=10)phase='距出發 '+d+' 天。這個階段票價通常只會往上，等待的期望報酬是負的。';
+  if(d<0){$('#decide').innerHTML='<div class="empty">出發日已過，先改成新的出發日再判斷。</div>';$('#monitor').innerHTML='';return}
+  if(d<=10)phase='距出發 '+d+' 天。這個階段票價通常只會往上，等待的期望報酬是負的。';
   else if(d<=21)phase='距出發 '+d+' 天。剩餘座位開始被高票價艙等吃掉，降價機會變少。';
   else if(d<=60)phase='距出發 '+d+' 天。這是多數航線價格最有機會落在合理區間的時候。';
   else if(d<=120)phase='距出發 '+d+' 天。票價常常還沒真正開跑，特價多半還在後面。';
@@ -870,9 +898,11 @@ function renderDecide(){
   body.push(okList
     ? '可接受：'+okList+'。'
     : '三項條件都沒勾，等於只找直飛、正常時段、單一票號的來回票 —— 可選範圍最小，價格底線本來就會比別人查到的高。');
-  if(!lo&&!mid){
+  if(!nowFare){
+    body.push('<span class="unk">【資料不足，無法確認】</span>目前最佳方案的「票價」是空的，無法跟價格錨點比較。');
+  }else if(!lo&&!mid){
     body.push('<span class="unk">【資料不足，無法確認】</span>沒有價格錨點，無法判斷目前這個價格算便宜還是貴。先填入你在整月檢視裡看到的低價與常見價。');
-    if(d>=0&&d<=14){cls='v-green';head='🟢 傾向現在買';body.push('即使沒有錨點：這麼接近出發日，繼續等的下檔風險大於上檔空間。')}
+    if(d<=14){cls='v-green';head='🟢 傾向現在買';body.push('即使沒有錨點：這麼接近出發日，繼續等的下檔風險大於上檔空間。')}
   }else{
     const L=lo||Math.round(mid*0.8), M=mid||Math.round(lo*1.25);
     const buyAt=Math.round(L*1.05);
@@ -966,7 +996,7 @@ $('#resetAll').onclick=async()=>{
   if(!confirm('清除所有行程、方案與紀錄？這個動作無法復原。'))return;
   S=blank();
   try{await store.del(KEY)}catch(e){}
-  TF.forEach(id=>$('#'+id).value='');
+  TF.forEach(id=>$('#'+id).value=S.trip[id]||'');
   ['from','to'].forEach(w=>{$('#'+w).value='';$('#'+w+'Name').textContent=''});
   FF.forEach(id=>$('#'+id).checked=false);
   $('#limits').value='';$('#anchorLow').value='';$('#anchorMid').value='';
@@ -1014,7 +1044,8 @@ function setAP(w,code){
 function resolveAP(w){
   var v=$('#'+w).value.trim();
   if(!v){setAP(w,'');return}
-  var m=v.match(/^([A-Za-z]{3})(\s|　|$)/);
+  // 只認「剛好三個字母」或選單填的「TPE　桃園」（全形空白）；認半形空白的話 Los Angeles 會變成 LOS（拉哥斯）
+  var m=v.match(/^([A-Za-z]{3})(　|$)/);
   if(m){setAP(w,m[1]);return}
   var r=searchAP(v);
   setAP(w,r.length?r[0].c:'');

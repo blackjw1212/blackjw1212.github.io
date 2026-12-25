@@ -97,6 +97,11 @@
     td.item,th:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
     td.item{min-width:9em;max-width:9em}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .back{min-height:44px;display:inline-flex;align-items:center}
+  }
 </style>
 </head>
 <body>

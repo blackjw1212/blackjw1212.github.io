@@ -51,7 +51,8 @@
   .btn:hover{border-color:var(--amber);color:var(--amber)}
   .btn.on{border-color:var(--amber);color:var(--amber);background:var(--amber-bg)}
   input,select{font-family:"Roboto Mono",monospace;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:7px 9px;font-size:13px}
-  input:focus,select:focus{outline:none;border-color:var(--amber)}
+  input:focus,select:focus{border-color:var(--amber)}
+  input:focus-visible,select:focus-visible,th[data-sort]:focus-visible,th[data-etf-sort]:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 
   .toolbar{background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:14px;margin-top:8px}
   .toolrow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -274,6 +275,21 @@
        靠數那串字判斷摺疊層數，寫在註解裡也會被算進去（實測紅了三條）。 */
     details>summary{padding:12px 0;min-height:44px}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .btn{min-height:44px}
+    input[type=search]{min-height:44px}
+    #pd1y,#pd3y,#pd5y{min-height:44px}
+    .ov-item{min-height:44px}
+    .tabbar .tab{min-height:44px}
+    input[type=number],input[type=text],select{min-height:44px}
+    select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+    .profile a{min-height:44px;display:inline-flex;align-items:center}
+    .fld{min-height:44px}
+    .fld input[type=checkbox]{width:20px;height:20px}
+    details>summary{padding:12px 0;min-height:44px}
+  }
 </style>
 </head>
 <body>
@@ -287,6 +303,7 @@
       <span class="tagp">資料 <b>每日自動更新</b></span>
       <span class="tagp">內容 <b>ETF 推薦·ETF 篩選·全股票</b></span>
       <a href="/stocks/">← 回股票觀測</a>
+      <a href="/">← 回控制台</a>
     </div>
   </div>
 </header>
@@ -504,7 +521,7 @@
              而且只有「按下依我的情況計算」時 pf→g 單向同步：實測直接勾下面那個，
              上面這個仍顯示未勾，但設定其實已生效。合併成一個，放在使用者會看到的這一列。 -->
         <label class="fld" style="cursor:pointer" title="經理人選股，費用率較高；預設不含，且一律不列為核心"><input type="checkbox" id="gActive" style="accent-color:var(--amber)" /> 納入主動型 ETF</label>
-        <label class="fld" style="cursor:pointer" title="正向槓桿（代碼 L 結尾）。反向 ETF 恆不納入。回撤閘門仍優先——00631L 近一年回撤 −31.3%，忍受度選 30% 以內仍會被排除"><input type="checkbox" id="pfLeveraged" style="accent-color:var(--amber)" /> 納入槓桿正2</label>
+        <label class="fld" style="cursor:pointer" title="正向槓桿（代碼 L 結尾）。反向 ETF 恆不納入。回撤閘門仍優先——回撤超過你選的忍受度，勾了也一樣會被排除"><input type="checkbox" id="pfLeveraged" style="accent-color:var(--amber)" /> 納入槓桿正2</label>
       </div>
       <div class="profile-note" id="pfNote"></div>
       <div class="profile-note">
@@ -512,7 +529,7 @@
         <summary style="cursor:pointer"><b>刻意不問的事</b></summary>
         年齡（只是投資期限的代理，問了會重複計數）、每月投入金額（最佳化器算的是權重，定期定額不改變權重）、
         既有其他資產（本站沒有那些資料）、再平衡頻率（沒有回測再平衡的能力，給建議等於編造）。
-        槓桿與反向 ETF 恆不納入，不提供開關。收集了卻不影響結果的問題，問了只是裝飾。
+        反向 ETF 恆不納入，不提供開關。收集了卻不影響結果的問題，問了只是裝飾。
         </details>
       </div>
     </div>
@@ -643,9 +660,9 @@
     一年高低由本站每日快照<b>以月為單位</b>滾動累積，窗口是當月回推 12 個完整月（<span id="hiSince"></span>起），
     因此可能略多於 52 週——月桶做不出剛好一年，最舊那個月會含到月初。
     配股、面額變更、減資造成的股數變動<b>已依證交所／櫃買中心的參考價還原</b>（上市「權息」同日的現金部分會一併還原），
-    <b>現金股利不還原</b>，所以高低點仍是實際成交價。
+    <b>現金股利不還原</b>，所以高低點仍是實際成交價；上櫃的現金增資也沒有還原，除權後「距一年高」會多跌幾個百分點。
     累積未滿 12 個月的個股不發布高低點，該欄顯示「累積中」。上游延遲或暫時中斷時會保留前一份資料並標示。
-ETF 殖利率為<b>滾動 12 個月已除息配息 ÷ 當日收盤</b>，與他站常用的「年度殖利率（年度配息 ÷ 年均價）」定義不同，數字不可直接互比；配息歷史逐檔保留近 13 個月。
+ETF 殖利率為<b>滾動 12 個月已除息配息 ÷ 當日收盤</b>，與他站常用的「年度殖利率（年度配息 ÷ 年均價）」定義不同，數字不可直接互比；去年那次剛滿一年、今年的還沒除息時，去年那次最多再保留 20 天；配息歷史逐檔保留近 13 個月。
     成交額為交易所公布的<b>當日成交金額</b>，只是流動性的參考，單日可能因事件而失真。
     PE／PB／殖利率照交易所原值顯示；配股或減資之後交易所仍以舊股數的每股盈餘、淨值、股利計算時，數字旁標 ⚠，指上去看原因。
     低估值也可能是獲利一次性、產業衰退或流動性不足所致，<b>低本益比不等於便宜</b>。
@@ -955,6 +972,17 @@ function signed(value, digits){
   return value > 0 ? "+" + text : text;
 }
 
+// 表頭排序：點擊之外也要能用鍵盤（Tab 停得到、Enter／空白鍵觸發）
+function bindSortHeader(th, run){
+  th.addEventListener("click", run);
+  if (th.setAttribute) th.setAttribute("tabindex", "0");
+  th.addEventListener("keydown", function(event){
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    run();
+  });
+}
+
 function rowHtml(row){
   const pct = row.dayPct;
   return '<tr>'
@@ -1055,7 +1083,7 @@ let etfViewRows = [];
 let etfShown = 0;
 let etfSortKey = "code";
 let etfSortDir = 1;
-const etfFilters = {q:"", type:"", disc:null, aumMin:null, payingOnly:false};
+const etfFilters = {q:"", type:"", disc:null, aumMin:null, payingOnly:false, noDerivative:false};
 
 function storage(){
   try { return ROOT.localStorage || null; } catch (error) { return null; }
@@ -1154,6 +1182,7 @@ function applyEtfFilters(rows, state){
     if (f.disc != null && !(row.discountPremium != null && row.discountPremium <= f.disc)) return false;
     if (f.aumMin != null && !(row.aum != null && row.aum >= f.aumMin)) return false;
     if (f.payingOnly && !(row.dps && row.dps.length)) return false;
+    if (f.noDerivative && (row.type === "槓桿反向" || row.type === "期貨型")) return false;
     return true;
   });
 }
@@ -1472,6 +1501,7 @@ function renderEtfHead(){
     const key = th.dataset ? th.dataset.etfSort : null;
     if (!key) continue;
     const base = String(th.textContent || "").replace(/[ ▲▼]+$/, "");
+    if (th.setAttribute) th.setAttribute("aria-sort", key === etfSortKey ? (etfSortDir > 0 ? "ascending" : "descending") : "none");
     th.textContent = key === etfSortKey ? base + (etfSortDir > 0 ? " ▲" : " ▼") : base;
   }
 }
@@ -1514,6 +1544,17 @@ function renderRiskFreeNote(){
 // 單獨一個 Sharpe 3.42 看不出好壞——要有比較基準。
 // 這裡即時算全市場中位數（不寫死數字，換一天就會跟著變），
 // 順帶讓「只看一年會誤導」變成看得見的對照：實測 1Y 中位數 1.52、5Y −0.05。
+// 其他窗的中位數也從 feed 算。這裡原本寫死「切到 3 年／5 年會大幅下降」，
+// 2026-12-25 實測 1Y 0.28、3Y 0.39、5Y −0.04——3 年反而比較高，那句話是假的。
+function sharpeOtherPeriods(){
+  const parts = [["1y", "1 年"], ["3y", "3 年"], ["5y", "5 年"]].filter(function(p){ return p[0] !== etfPeriod; })
+    .map(function(p){
+      const values = applyPeriod(allEtfs, p[0]).map(function(r){ return r.periodSharpe; })
+        .filter(function(v){ return v != null; }).sort(function(a, b){ return a - b; });
+      return values.length < 20 ? "" : p[1] + " " + fmt(values[Math.floor(values.length / 2)], 2);
+    }).filter(Boolean);
+  return parts.length ? '對照其他觀察期的中位數：' + parts.join("、") + '。<b>同一檔換一個觀察期，Sharpe 可以差很多，不要只看一段</b>。' : '';
+}
 function sharpeBenchmark(){
   const rows = applyPeriod(allEtfs, etfPeriod).filter(function(r){ return r.periodSharpe != null; });
   if (rows.length < 20) return "";
@@ -1524,9 +1565,7 @@ function sharpeBenchmark(){
   return '<span style="display:block;margin-top:4px">目前觀察期（' + label + '）全市場 Sharpe 中位數 <b>'
     + fmt(median, 2) + '</b>（' + rows.length + ' 檔有資料），其中 <b>' + negatives
     + ' 檔為負</b>——連無風險利率都沒跑贏。'
-    + (etfPeriod === "1y"
-      ? '切到 3 年／5 年這個中位數會大幅下降：<b>一年的高 Sharpe 多半是牛市產物，不是這檔的特性</b>。'
-      : '') + '</span>';
+    + sharpeOtherPeriods() + '</span>';
 }
 
 function recomputeEtf(){
@@ -1615,9 +1654,15 @@ function buildPortfolioExposure(allocations, universe){
   const byCode = {};
   rows.forEach(function(r){ byCode[r.code] = r; });
 
+  // 個股＝百分之百持有它自己。漏掉的話分母只剩 ETF：0050 20%＋2330 80% 的組合
+  // 會寫「台積電約 59.7%」，實際約 92%。
+  const asHolding = function(code){
+    const stock = rows === allEtfs ? allStocks.find(function(r){ return r.code === code; }) : null;
+    return stock ? { code: code, name: stock.name, yield: stock.dividendYield, topHoldings: [{ name: stock.name, weight: 100 }] } : null;
+  };
   const items = (allocations || []).map(function(a){
     const code = String(a.code || "").trim().toUpperCase();
-    return { code: code, pct: Number(a.pct) || 0, etf: byCode[code] || null };
+    return { code: code, pct: Number(a.pct) || 0, etf: byCode[code] || asHolding(code) };
   }).filter(function(i){ return i.etf && i.pct > 0; });
 
   const totalPct = items.reduce(function(s, i){ return s + i.pct; }, 0);
@@ -1710,7 +1755,7 @@ function fundLevelMetrics(items, totalPct){
   let yieldSum = 0, yieldW = 0;
   let retSum = 0, retW = 0;
   let ddWorst = 0, ddW = 0;
-  let cagrSum = 0;
+  let cagrSum = 0, cagrW = 0;
   items.forEach(function(i){
     const share = i.pct / totalPct;
     if (i.etf.yield != null) { yieldSum += i.etf.yield * share; yieldW += share; }
@@ -1718,22 +1763,25 @@ function fundLevelMetrics(items, totalPct){
     const cagr = p === "1y" ? tr : i.etf["cagr" + p];
     const dd = i.etf["maxDrawdown" + p];
     if (tr != null) { retSum += tr * share; retW += share; }
-    if (cagr != null) cagrSum += cagr * share;
+    if (cagr != null) { cagrSum += cagr * share; cagrW += share; }
     // 組合回撤不可用加權平均——各檔不會同時見底。加權平均是**樂觀下界**，
     // 這裡取它但標明是下界，不要讓人以為那是實際會經歷的最大跌幅。
     if (dd != null) { ddWorst += dd * share; ddW += share; }
   });
   const round = function(v, d){ const m = Math.pow(10, d == null ? 2 : d); return Math.round(v * m) / m; };
-  const cagr = retW > 0 ? round(cagrSum, 1) : null;
-  const dd = ddW > 0 ? round(ddWorst, 1) : null;
+  // 除以「有資料的比重」：不除的話，沒有資料的那幾檔等於被當成 0
+  const cagr = cagrW > 0 ? round(cagrSum / cagrW, 1) : null;
+  const dd = ddW > 0 ? round(ddWorst / ddW, 1) : null;
+  const full = function(w){ return w > 0.9999; };
   return {
     period: p,
-    yield: yieldW > 0 ? round(yieldSum, 2) : null,
-    totalReturn: retW > 0 ? round(retSum, 1) : null,
+    yield: yieldW > 0 ? round(yieldSum / yieldW, 2) : null,
+    totalReturn: retW > 0 ? round(retSum / retW, 1) : null,
     cagr: cagr,
     maxDrawdownWeighted: dd,
     calmar: (cagr != null && dd != null && dd < 0) ? round(cagr / Math.abs(dd)) : null,
     coverage: round(retW * 100, 0),   // 有報酬資料的組合比重
+    complete: { yield: full(yieldW), totalReturn: full(retW), maxDrawdownWeighted: full(ddW), calmar: full(cagrW) && full(ddW) },
   };
 }
 
@@ -1890,7 +1938,9 @@ function lookupSecurity(code){
   const stock = allStocks.find(function(row){return row.code === cleaned;});
   if (stock) {
     const annual = (stock.dividendYield != null && stock.close != null) ? Math.round(stock.close * stock.dividendYield) / 100 : 0;
-    return {code:stock.code, name:stock.name, kind:"stock", price:stock.close, annualDps:annual, note:annual ? "歷史殖利率推估" : "無殖利率資料，年配以 0 計"};
+    return {code:stock.code, name:stock.name, kind:"stock", price:stock.close, annualDps:annual, note:annual ? "歷史殖利率推估" : "無殖利率資料，年配以 0 計",
+      // 全股票表上標 ⚠ 的殖利率，拿來推估配息時一樣要標——6669 用的是配股前的每股股利，5314 隱含配發率 600% 以上
+      flag:annual ? [shareBasisNote(stock.basis, "dividendYield"), (payoutFlag(stock) || {}).note].filter(Boolean).join("") || null : null};
   }
   return null;
 }
@@ -2113,14 +2163,18 @@ function marginalContribution(allocations){
       .map(function(i){ return { code: i.code, pct: i.pct }; });
     const without = buildPortfolioExposure(rest, allEtfs);
     const delta = function(a, b){ return (a == null || b == null) ? null : Math.round((a - b) * 100) / 100; };
+    // 組合裡只要有一檔缺這項資料，「拿掉某檔的差額」就算不準——留空，不可以把缺的當 0
+    const fundDelta = function(key){
+      return base.fund && without.fund && base.fund.complete[key] ? delta(base.fund[key], without.fund[key]) : null;
+    };
     return {
       code: target.code,
       name: target.etf.name,
       pct: target.pct,
-      dYield: delta(base.fund && base.fund.yield, without.fund && without.fund.yield),
-      dReturn: delta(base.fund && base.fund.totalReturn, without.fund && without.fund.totalReturn),
-      dDrawdown: delta(base.fund && base.fund.maxDrawdownWeighted, without.fund && without.fund.maxDrawdownWeighted),
-      dCalmar: delta(base.fund && base.fund.calmar, without.fund && without.fund.calmar),
+      dYield: fundDelta("yield"),
+      dReturn: fundDelta("totalReturn"),
+      dDrawdown: fundDelta("maxDrawdownWeighted"),
+      dCalmar: fundDelta("calmar"),
       dTop1: delta(base.top1, without.top1),
       dEffective: delta(base.effectiveHoldings, without.effectiveHoldings),
     };
@@ -2778,7 +2832,7 @@ function updateSimNames(){
       node.textContent = security
         ? security.name
           + (payMonths.length ? " · 配息 " + payMonths.join("·") + "月" : "")
-          + (security.note ? " · " + security.note : "")
+          + (security.note ? " · " + security.note : "") + (security.flag ? " ⚠ 殖利率可能失真" : "")
         : (allocation.code ? "查無此標的" : "");
     }
     const priceNode = $("simPrice" + index);
@@ -2794,7 +2848,7 @@ function updateSimNames(){
       monthNode.placeholder = payMonths.length ? "自動" : "無配息";
       monthNode.title = payMonths.length
         ? "依 ETF 實際配息發放月（" + payMonths.join("·") + "月）自動分攤，不需填寫"
-        : "此 ETF 無配息紀錄";
+        : "近 12 個月沒有配息紀錄";
     } else if (security) {
       monthNode.disabled = false;
       monthNode.placeholder = "發放月(預設8)";
@@ -2834,8 +2888,8 @@ function loadSimState(){
     if ($("simFiling") && saved.filing) $("simFiling").value = saved.filing;
     if ($("simDependents") && saved.dependents) $("simDependents").value = saved.dependents;
     // 與「＋ 加入標的」用同一個上限常數。這裡原本寫死 10，改了常數就會靜默不一致。
-    if (Array.isArray(saved.rows)) simAllocations = saved.rows.slice(0, AUTO_ALLOCATE_MAX_FUNDS);
-    if (saved.stress === 0.8 || saved.stress === 0.6 || saved.stress === 1) simStress = saved.stress;
+    if (Array.isArray(saved.rows)) simAllocations = saved.rows.filter(function(row){ return row && typeof row === "object"; }).slice(0, AUTO_ALLOCATE_MAX_FUNDS);
+    if (saved.stress === 0.8 || saved.stress === 0.6 || saved.stress === 1) { simStress = saved.stress; markStress(); }
     // 遷移：舊存檔沒有 pctEntered。以 falsy 判定的話，回訪使用者手調過的
     // 30/20/50 會在載入當下被優化器靜默覆寫。舊版沒有自動配置，
     // 任何非空的 pct 必然是人填的，據此回填。
@@ -3033,12 +3087,16 @@ function qualityWarning(){
   return flagged.length ? "⚠ 配息波動超過 " + QUALITY.maxCv + " 門檻：" + flagged.join("、") : "";
 }
 
-function setStress(value, buttonId){
-  simStress = value;
-  for (const id of ["s100", "s80", "s60"]) {
-    const node = $(id);
-    if (node) node.className = id === buttonId ? "btn on" : "btn";
+function markStress(){
+  for (const pair of [["s100", 1], ["s80", 0.8], ["s60", 0.6]]) {
+    const node = $(pair[0]);
+    if (node) node.className = pair[1] === simStress ? "btn on" : "btn";
   }
+}
+
+function setStress(value){
+  simStress = value;
+  markStress();
   runSim();
   // 壓力乘數會改變目標函數，最佳權重跟著變
   autoAllocate();
@@ -3133,7 +3191,7 @@ function runSim(){
             + '<td class="num">' + fmt(Math.round(holding.annualNet), 0) + '</td>'
             + '<td class="num" title="' + escapeHtml(holding.taxableReason || "") + '">'
               + (holding.taxableRatio == null ? "—" : Math.round(holding.taxableRatio * 100) + "%") + '</td>'
-            + '<td style="font-size:11px;color:var(--faint)">' + escapeHtml(holding.taxableReason || holding.note || "") + '</td></tr>';
+            + '<td style="font-size:11px;color:var(--faint)">' + escapeHtml([holding.taxableReason, holding.note].filter(Boolean).join(" · ")) + '</td></tr>';
         }).join("")
       + '</tbody></table></div>';
   }
@@ -3201,7 +3259,7 @@ function renderHero(result, total){
             // 所以這兩個數字加起來一定等於左邊那個
             + big("其中", signed(win.priceReturn, 1) + '% 價差',
                 "配息貢獻 " + signed(win.dividendPart, 1) + 'pp　·　兩者相加就是左邊的總報酬')
-          : big("近期總報酬", "—", "所選標的的歷史都不滿一年，算不出來")
+          : big("近期總報酬", "—", "有一年以上報酬資料的標的不到組合的 " + WINDOW_MIN_COVERAGE + "%（個股沒有報酬資料）")
             + big("其中", "—", "沒有報酬資料就拆不出價差與配息")))
     + group("風險", "這組合最慘的時候",
         (win && win.maxDrawdown != null
@@ -3213,12 +3271,21 @@ function renderHero(result, total){
             "有效持股數 " + fmt(exposure.effectiveHoldings, 1) + " 檔（只算看得到的前十大成分股）",
             grade.cls)
         : big("組合集中度", "—", "所選標的沒有成分股資料")))
+    + distortedYieldNote()
     + nonPayerNote()
     + overlapHeroHtml(exposure);
 }
 
 // 「00631L 不配息，那我買它幹嘛？」——這句只在組合真的有不配息標的時才出現，
 // 不相干時不要多一句話。答案是：它的角色是資本增值，不是現金流。
+function distortedYieldNote(){
+  const items = simAllocations.map(function(a){ return lookupSecurity(a.code); })
+    .filter(function(s){ return s && s.flag; });
+  if (!items.length) return "";
+  return '<p class="hint" style="margin-top:10px;color:var(--amber)">⚠ <b>上面的配息金額可能嚴重失真</b>：'
+    + items.map(function(s){ return escapeHtml(s.code + " " + s.name + "——" + s.flag); }).join("<br>") + '</p>';
+}
+
 function nonPayerNote(){
   const names = [];
   for (const allocation of simAllocations) {
@@ -3267,7 +3334,8 @@ function adaptiveReturnWindow(allocations){
       : (Number(($("simTotal") || {}).value) || 0) * (Number(allocation.pct) || 0) / 100;
     if (!(value > 0)) continue;
     const etf = allEtfs.find(function(row){ return row.code === security.code; });
-    if (etf) rows.push({etf:etf, value:value});
+    // 個股沒有報酬資料，但錢要算進分母，否則涵蓋率會寫成 100%
+    rows.push({etf:etf || {}, value:value});
   }
   const totalValue = rows.reduce(function(s, r){ return s + r.value; }, 0);
   if (!(totalValue > 0)) return null;
@@ -3334,7 +3402,7 @@ function renderExposure(){
   for (const allocation of simAllocations) {
     const code = String(allocation.code || "").trim().toUpperCase();
     const etf = allEtfs.find(function(row){return row.code === code;});
-    if (etf && etf.topHoldings.length) codes.push(code);
+    if (etf ? etf.topHoldings.length : allStocks.some(function(row){return row.code === code;})) codes.push(code);
   }
   const top = exposure.rows.slice(0, 10);
   const shared = exposure.rows.filter(function(row){return Object.keys(row.per).length > 1;});
@@ -3435,7 +3503,7 @@ function marginalHtml(allocations){
   // 逐欄的性質（哪些精確、哪些只看得到前十大、回撤是樂觀下界）掛回各自的表頭，
   // 常駐段落只留讀表真正需要的那一句。
   return '<h3 style="font-size:14px;margin-top:18px" title="拿掉該檔、其餘依原比例重新正規化後，整體指標的變化">移除這一檔會怎樣</h3>'
-    + '<p class="hint">正值＝這檔把該指標往上帶。</p>'
+    + '<p class="hint">正值＝這檔把該指標往上帶。「—」＝組合裡有標的缺這項資料，算不出來。</p>'
     + '<div class="table-scroll"><table style="min-width:600px"><thead><tr>'
     + '<th style="text-align:left">標的</th><th>配置%</th>'
     + '<th title="不依賴成分股資料，這個差額是精確的">殖利率</th>'
@@ -3769,7 +3837,7 @@ function runSuggest(){
         + '正向槓桿需在上方問卷明確勾選，且仍受可接受虧損閘門限制。</span></span></div>';
   const apply = $("applySuggest");
   if (apply) apply.addEventListener("click", function(){
-    simAllocations = out.picks.map(function(pick){return {code:pick.code, pct:pick.pct, month:null};});
+    simAllocations = out.picks.map(function(pick){return {code:pick.code, pct:pick.pct, month:null, pctEntered:true};}); // 視同手填：否則改總額或壓力係數時會被優化器換成別的比例
     renderSimRows();
     runSim();
     // 清單在這顆按鈕下方，不捲過去的話按了看不到任何事發生
@@ -3864,7 +3932,7 @@ function bind(){
   if (table && table.querySelectorAll) {
     for (const th of table.querySelectorAll("th")) {
       const key = th.dataset ? th.dataset.sort : null;
-      if (key) th.addEventListener("click", function(){setSort(key);});
+      if (key) bindSortHeader(th, function(){setSort(key);});
     }
   }
   const setInput = function(id, value){const node = $(id); if (node) node.value = value;};
@@ -3916,19 +3984,19 @@ function bind(){
   if (etfTable && etfTable.querySelectorAll) {
     for (const th of etfTable.querySelectorAll("th")) {
       const key = th.dataset ? th.dataset.etfSort : null;
-      if (key) th.addEventListener("click", function(){setEtfSort(key);});
+      if (key) bindSortHeader(th, function(){setEtfSort(key);});
     }
   }
   const pEMcap = $("pEMcap");
   if (pEMcap) pEMcap.addEventListener("click", function(){
-    etfFilters.type = "市值型"; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = false;
+    etfFilters.type = "市值型"; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = false; etfFilters.noDerivative = false;
     if (typeE) typeE.value = "市值型";
     etfSortKey = "aum"; etfSortDir = -1;
     recomputeEtf();
   });
   const pEYield = $("pEYield");
   if (pEYield) pEYield.addEventListener("click", function(){
-    etfFilters.type = "高股息"; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = true;
+    etfFilters.type = "高股息"; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = true; etfFilters.noDerivative = false;
     if (typeE) typeE.value = "高股息";
     etfSortKey = "yield"; etfSortDir = -1;
     recomputeEtf();
@@ -3936,12 +4004,11 @@ function bind(){
   const pEDisc = $("pEDisc");
   if (pEDisc) pEDisc.addEventListener("click", function(){
     // 甜甜價併入規模門檻並排除槓反/期貨——重演個股 4523 教訓的預防
-    etfFilters.type = ""; etfFilters.disc = -0.3; etfFilters.aumMin = 10; etfFilters.payingOnly = false;
+    // 排除條件要寫進篩選狀態：只在按下當下濾一次的話，之後點任何欄位排序，槓反就又跑回來
+    etfFilters.type = ""; etfFilters.disc = -0.3; etfFilters.aumMin = 10; etfFilters.payingOnly = false; etfFilters.noDerivative = true;
     if (typeE) typeE.value = "";
     etfSortKey = "discountPremium"; etfSortDir = 1;
-    etfViewRows = sortRows(applyPeriod(applyEtfFilters(allEtfs, etfFilters).filter(function(row){return row.type !== "槓桿反向" && row.type !== "期貨型";}), etfPeriod), etfSortKey, etfSortDir);
-    etfShown = Math.min(PAGE_SIZE, etfViewRows.length);
-    renderEtf();
+    recomputeEtf();
   });
   // 「配息優先／累積資產優先」兩張卡片取代原本的「需要月月有現金流」勾選框——同一個設定，
   // 只是換成第一眼就看得懂的二選一。**點了就算**：實測舊版點卡片後結果區全程空白，
@@ -4031,7 +4098,7 @@ function bind(){
 
   const resetE = $("resetE");
   if (resetE) resetE.addEventListener("click", function(){
-    etfFilters.q = ""; etfFilters.type = ""; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = false;
+    etfFilters.q = ""; etfFilters.type = ""; etfFilters.disc = null; etfFilters.aumMin = null; etfFilters.payingOnly = false; etfFilters.noDerivative = false;
     if (qE) qE.value = "";
     if (typeE) typeE.value = "";
     etfSortKey = "code"; etfSortDir = 1;
@@ -4087,7 +4154,12 @@ function bind(){
       params:taxParams,
     });
     const hint = $("simNetIncomeHint");
-    if (!out) { if (hint) hint.textContent = ""; return; }
+    if (!out) {
+      // 清掉年薪時，由它換算出來的淨額也要清——否則畫面上沒有年薪，稅卻照舊的淨額在算。
+      // hint 有字＝目前的淨額是換算來的；使用者自己填的淨額不動
+      if (hint && hint.textContent && simNetIncome) { simNetIncome.value = ""; hint.textContent = ""; afterNetIncomeChanged(); }
+      return;
+    }
     if (simNetIncome) simNetIncome.value = out.net;
     if (hint) {
       const b = out.breakdown;

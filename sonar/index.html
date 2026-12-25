@@ -120,6 +120,8 @@
       background:rgba(0,0,0,.55)}
     .readout{font-size:17px}
   }
+  .home-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:inherit;text-decoration:none}
+  .home-link:hover{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -186,6 +188,7 @@
 </div>
 
 <main>
+  <a class="home-link" href="/">&larr; 回控制台 /</a>
   <h1>魚探判讀</h1>
   <p class="lede">手機相機對著魚探螢幕，頁面會自動找出聲納畫面在哪、哪邊是水面、哪邊是海底，盯著最新進來的那一條：水層出現強回波就用語音說出深度，海底變淺也會提醒。影像與運算全在這台裝置上。</p>
 
@@ -1615,6 +1618,7 @@
     releaseWakeLock();
     els.startBtn.hidden = false;
     els.stopBtn.hidden = true;
+    els.readout.textContent = "已停止";   // 不清掉的話，最後一筆深度看起來還是現在的
     setState(message || "已停止。", message ? "error" : "");
     drawOverlay();
   }

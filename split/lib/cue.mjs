@@ -180,7 +180,7 @@ const COMMON = new Set(Array.from(
   "寂寞小手牽牵永遠远懂愛爱情人雨季節节晴光陪伴回憶忆珍惜溫温柔再見见謝谢謊谎言夜晚星空月亮海洋玫瑰煙烟火"
 ));
 
-export const CUE_ENCODINGS = ["utf-8", "big5", "gbk", "shift_jis", "utf-16le", "utf-16be"];
+export const CUE_ENCODINGS = ["utf-8", "big5", "gbk", "shift_jis", "windows-1252", "utf-16le", "utf-16be"];
 
 function scoreText(text) {
   let common = 0, bad = 0;
@@ -191,6 +191,20 @@ function scoreText(text) {
     else if ((cp >= 0xe000 && cp <= 0xf8ff) || (cp >= 0xff61 && cp <= 0xff9f)) bad += 0.5;
   }
   return common - bad * 10;
+}
+
+// 西歐字母（Björk、Beyoncé）：每個高位元組都單獨出現、夾在英文字母旁邊。中日文是成對的。
+function looksWestern(bytes) {
+  const letter = (b) => (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
+  let seen = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] < 0x80) continue;
+    if (bytes[i] < 0xc0 && bytes[i] !== 0x92) return false;
+    if (bytes[i - 1] >= 0x80 || bytes[i + 1] >= 0x80) return false;
+    if (!letter(bytes[i - 1]) && !letter(bytes[i + 1])) return false;
+    seen += 1;
+  }
+  return seen > 0;
 }
 
 export function detectCueEncoding(bytes) {
@@ -210,8 +224,13 @@ export function detectCueEncoding(bytes) {
     // 不是合法的 UTF-8，往下比對東亞的舊編碼
   }
   let best = "big5", bestScore = -Infinity;
+  if (looksWestern(bytes)) return "windows-1252";
   for (const enc of ["big5", "gbk", "shift_jis"]) {
-    const s = scoreText(new TextDecoder(enc).decode(bytes));
+    const text = new TextDecoder(enc).decode(bytes);
+    // 日文歌名以假名為主，常用漢字表量不到；全形假名只替 Shift_JIS 加分——中文檔用它解
+    // 出來的是半形假名，本來就扣分
+    const kana = enc === "shift_jis" ? (text.match(/[\u3041-\u3096\u30a1-\u30fa\u30fc]/g) || []).length : 0;
+    const s = scoreText(text) + kana;
     if (s > bestScore) { bestScore = s; best = enc; }
   }
   return best;
@@ -373,9 +392,10 @@ export function trackFileName(patternKey, { number, title, artist }, trackTotal,
   const pattern = NAME_PATTERNS[patternKey] || NAME_PATTERNS["num-title"];
   const nn = String(number).padStart(Math.max(2, String(trackTotal).length), "0");
   const name = pattern
-    .replace("{nn}", nn)
-    .replace("{title}", title || `Track ${nn}`)
-    .replace("{artist}", artist || "Unknown");
+    // 一次換完、用函式回傳：曲名裡的 $& 或 {artist} 才不會被當成樣式
+    .replace(/\{(nn|title|artist)\}/g, (_, key) => (
+      { nn, title: title || `Track ${nn}`, artist: artist || "Unknown" }[key]
+    ));
   return sanitizeFileName(name) + ext;
 }
 

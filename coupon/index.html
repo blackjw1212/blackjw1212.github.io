@@ -91,7 +91,7 @@
   .rule-src{display:block;margin-top:3px;font-size:12px;color:var(--faint)}
   .why{color:var(--faint);font-size:12px;margin-top:4px}
 
-  table{width:100%;border-collapse:collapse;font-size:13px}
+  table{width:100%;min-width:560px;border-collapse:collapse;font-size:13px}
   th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top}
   th{color:var(--faint);font-size:12px;font-weight:700;white-space:nowrap}
   td.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;text-align:right;white-space:nowrap}
@@ -132,6 +132,16 @@
     .rule-src{min-height:24px;display:inline-flex;align-items:center}
     .card{padding:14px}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .topbar a{min-height:44px;display:inline-flex;align-items:center}
+    .check{min-height:44px;padding:6px 0}
+    .check input{width:20px;height:20px}
+    .field select,.field input[type=number],.field input[type=text]{min-height:44px}
+    .field select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+    .rule-src{min-height:24px;display:inline-flex;align-items:center}
+  }
 </style>
 </head>
 <body>
@@ -143,7 +153,7 @@
       <h1>優惠疊加</h1>
     </div>
     <nav class="topnav" aria-label="快速導覽">
-      <a href="/">/</a>
+      <a href="/">首頁</a>
       <a href="/stocks/">/stocks/</a>
       <a href="/market/">/market/</a>
       <a href="/flight/">/flight/</a>
@@ -205,7 +215,7 @@
       <div class="none" id="picksEmpty" hidden>這個情境下沒有可套用的優惠。</div>
 
       <h3>該平台其他優惠（未採用的原因）</h3>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="比較表，可左右捲動">
         <table>
           <thead>
             <tr><th>優惠</th><th>類型</th><th class="num">效益</th><th>沒被採用的原因</th><th>到期</th></tr>
@@ -277,11 +287,11 @@
   ));
 
   function todayISO() {
-    // 用本地日期，不是 UTC：台灣時間凌晨 0-8 點取 UTC 日期會少一天，
-    // 讓當天到期的優惠提早一天消失。
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    // 優惠的到期日是臺灣日期。用 UTC 會讓當天到期的優惠提早消失，
+    // 用裝置時區則是人在國外時差一天，所以直接指定 Asia/Taipei。
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
   }
 
   function daysBetween(fromISO, toISO) {

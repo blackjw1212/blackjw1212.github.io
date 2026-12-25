@@ -261,7 +261,10 @@ test("etf-feed.json matches the expected schema", async () => {
       at(`最大回撤 ${row.maxDrawdown1y}% 不是合法的峰谷跌幅`));
     // 未校正分割會算出 −86% 這種數字（實測 0052 的 1:7）。台股 ETF 一年跌掉七成
     // 幾乎只可能是分割沒處理好，寧可讓測試紅燈也不要靜靜發布錯的風險分數。
-    assert.ok(row.maxDrawdown1y > -70, at(`最大回撤 ${row.maxDrawdown1y}% 過深，疑似分割未校正`));
+    // 槓反與期貨型例外：它們真的跌得到。2026-12-24 原油反1 −67.8%、白銀期貨 −67.0%，
+    // 再跌一成多就會讓每日步驟天天推不上去
+    const floor = ["槓桿反向", "期貨型"].includes(row.type) ? -95 : -70;
+    assert.ok(row.maxDrawdown1y > floor, at(`最大回撤 ${row.maxDrawdown1y}% 過深，疑似分割未校正`));
     assert.ok(row.volatility1y < 200, at(`年化波動 ${row.volatility1y}% 超出常理`));
   }
   assert.ok(Array.isArray(feed.errors));
@@ -602,7 +605,10 @@ test("the rate table is parsed by label and self-validated before it can overwri
   ]);
   // 解析結果必須與版控中的值一致——不一致代表解析器或資料其一失準
   const stored = await readJson("../../data/tax-params.json");
-  assert.ok(sameBrackets(parsed[0].brackets, stored.brackets), "解析值與 tax-params.json 必須相同");
+  // 這份樣本是 115 年度的；資料檔換年度之後級距本來就會不同，再比就是把之後每一班都擋下來
+  if (stored.rocYear === 115) {
+    assert.ok(sameBrackets(parsed[0].brackets, stored.brackets), "解析值與 tax-params.json 必須相同");
+  }
 
   // 沒有年度標籤的表格不得被誤收
   assert.equal(parseRateTables(table([["0~610,000", "5%", "0"]])).length, 0);
@@ -770,7 +776,11 @@ test("etf-holdings.json is well formed when present", async () => {
 test("ETF premium agrees with the row's own close and NAV", async () => {
   const feed = await readJson("../../data/etf-feed.json");
   const rows = feed.stocks.filter((row) => isNum(row.nav) && row.nav > 0 && isNum(row.discountPremium));
-  assert.ok(rows.length >= 250, `只有 ${rows.length} 列有淨值與折溢價`);
+  // MIS 的淨值檔抓不到、又剛好換日時，引擎會照規則把淨值全部留空。那是正確的降級，
+  // 不可以因此連行情一起擋掉；沒有回報抓取失敗卻少了淨值才是壞掉
+  if (!(feed.errors || []).some((e) => e.source === "MIS all_etf.txt")) {
+    assert.ok(rows.length >= 250, `只有 ${rows.length} 列有淨值與折溢價`);
+  }
   const off = rows.filter((row) => Math.abs(row.discountPremium - (row.close - row.nav) / row.nav * 100) > 0.5);
   // 門檻原本是 5%：2026-12-17 整個凱基投信（17/360＝4.7%）是前一天的內容，剛好從底下溜過去、
   // 掛了大半天。引擎現在逐列擋（navMatchesClose），正常應為 0；留 3 列給「最後成交價不等於收盤」

@@ -32,17 +32,37 @@ const SOURCES = {
   tpexValuation: "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis",
 };
 
+// 每個請求 60 秒就放棄（含讀完 body）。沒有這個上限時，一個慢慢滴資料的連線會把整步的
+// 時間吃完：2026-12-22 那班行情跑了 4.5 分鐘、ETF 那步被 3 分鐘上限砍掉，另一班行情差 41 秒
+// 就整班失敗。逾時不重試——再等一次只會更慢。用自己的 setTimeout，AbortSignal.timeout 的
+// 計時器是 unref 的，撐不住 event loop（同 update-industry-map.mjs）。
+export const REQUEST_TIMEOUT_MS = 60000;
+export async function withTimeout(run, url, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await run(controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    throw Object.assign(new Error(`${url} timed out after ${Math.round(timeoutMs / 1000)}s`), { fatal: true });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // TPEX 回 10,000+ 列、耗時近 1 秒，在 runner 上常見連線被中斷（undici 的 "terminated"）。
 // 實測 2026-07-28 兩班都因此丟失全部上櫃資料。4xx 不重試（重試也不會變好），
 // 其餘以指數退避重試，比照 fetch-etf-holdings.mjs 的既有做法。
 export async function fetchJson(url, attempt = 1, maxAttempt = 3, baseDelayMs = 800) {
   try {
-    const response = await fetch(url, { headers: { Accept: "application/json" } });
-    if (response.status >= 400 && response.status < 500) {
-      throw Object.assign(new Error(`${url} returned HTTP ${response.status}`), { fatal: true });
-    }
-    if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
-    return await response.json();
+    return await withTimeout(async (signal) => {
+      const response = await fetch(url, { headers: { Accept: "application/json" }, signal });
+      if (response.status >= 400 && response.status < 500) {
+        throw Object.assign(new Error(`${url} returned HTTP ${response.status}`), { fatal: true });
+      }
+      if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
+      return await response.json();
+    }, url);
   } catch (error) {
     if (error.fatal || attempt >= maxAttempt) throw error;
     await new Promise((resolve) => setTimeout(resolve, baseDelayMs * Math.pow(2, attempt - 1)));
@@ -331,7 +351,8 @@ export function shareBasisFlag(entry, events, valuationDate, market) {
 // 前一班的標記沿用到這一班：只留下這一列還有數字、而且事件還在 adjusted 裡的欄位。
 // 沿用時估值可能已經換了來源（例：PE 變成「-」），也可能事件剛被剪枝——
 // 指向不存在的數字或事件，schema 測試會擋下整份 feed。
-export function carryShareBasis(previous, row, adjusted) {
+// 估值退回 openapi 時日期可能比前一班舊：事件比估值還晚的標記也不沿用（那一天的估值本來就在事件之前）。
+export function carryShareBasis(previous, row, adjusted, valuationDate = null) {
   if (!previous || typeof previous !== "object" || !row) return null;
   const out = {};
   for (const key of SHARE_BASIS_FIELDS) {
@@ -339,6 +360,7 @@ export function carryShareBasis(previous, row, adjusted) {
     if (!flag || typeof flag !== "object" || row[key] == null) continue;
     if (key === "dividendYield" && !(row[key] > 0)) continue;
     if (!adjusted || !adjusted[`${row.code}@${flag.date}`]) continue;
+    if (valuationDate && flag.date > valuationDate) continue;
     out[key] = flag;
   }
   return Object.keys(out).length ? out : null;
@@ -348,6 +370,13 @@ export function carryShareBasis(previous, row, adjusted) {
 // 這個市場的收盤日：新抓到的看列上的日期，沿用的看前一班記下的日期
 export function preservedMarketDate(result, previousDate) {
   return result.preserved ? (previousDate || null) : marketDateOf(result.rows);
+}
+
+// 主來源失敗、退回慢一天的備援時，抓到的可能比已發布的還舊。舊的不要蓋掉新的：
+// 回空陣列，讓下面的保留機制沿用前一班。
+export function dropIfOlder(rows, previousDate) {
+  const date = marketDateOf(rows);
+  return date && previousDate && date < previousDate ? [] : rows;
 }
 
 export function preserveMarketRows(previousStocks, fetchedRows) {
@@ -493,8 +522,11 @@ async function readJsonOr(fileUrl, fallback) {
   }
 }
 
+const BACKFILL_BUDGET_MS = 6 * 60000;
+
 async function main() {
   const now = new Date().toISOString();
+  const startedAt = Date.now();
   const errors = [];
   const previousFeed = await readJsonOr(FEED_FILE, {});
   const previousStocks = Array.isArray(previousFeed.stocks) ? previousFeed.stocks : [];
@@ -540,6 +572,9 @@ async function main() {
     }
   }
 
+  const publishedDates = previousFeed.marketDates || {};
+  twseRows = dropIfOlder(twseRows, publishedDates.twse);
+  tpexRows = dropIfOlder(tpexRows, publishedDates.tpex);
   const twse = preserveMarketRows(prevByMarket.twse, twseRows);
   const tpex = preserveMarketRows(prevByMarket.tpex, tpexRows);
   if (twse.preserved) errors.push({ source: "feed-preservation", message: `kept ${twse.rows.length} previous TWSE rows (fetched ${twseRows.length})` });
@@ -663,7 +698,13 @@ async function main() {
   // 排程掉班的那幾天要補進月桶（見 missed-days.mjs）。排在股數事件與今天的行情之後。
   try {
     const sync = await syncMissedDays(accumulator, {
-      previousDates: previousFeed.marketDates, marketDates, floorMonth: retentionFloor(tradeDate), fetchJson,
+      previousDates: previousFeed.marketDates, marketDates, floorMonth: retentionFloor(tradeDate),
+      // 補舊日子不可以拖垮今天的行情（這一步 15 分鐘上限、逾時整班不推）。前面已經花掉
+      // 6 分鐘就不補了，留在 pendingDays 等下一班。
+      fetchJson: (url) => {
+        if (Date.now() - startedAt > BACKFILL_BUDGET_MS) throw new Error("skipped: this run is already slow, retry next run");
+        return fetchJson(url);
+      },
       parseTwse: (payload) => {
         const mi = normalizeMiIndex(payload);
         return { date: mi.date, rows: normalizeMarketRows(mi.rows, "twse") };
@@ -688,7 +729,7 @@ async function main() {
     const flag = judgeable
       ? shareBasisFlag({ ...entry, pe: row.pe, pbRatio: row.pbRatio, dividendYield: row.dividendYield },
         eventsByCode[row.code], valuationDates[row.market], row.market)
-      : carryShareBasis(prevBasisByCode[row.code], row, accumulator.adjusted);
+      : carryShareBasis(prevBasisByCode[row.code], row, accumulator.adjusted, valuationDates[row.market]);
     if (!judgeable && flag) basisCarried += 1;
     if (flag) row.basis = flag;
   }

@@ -103,6 +103,13 @@
     .cards{gap:10px}
     .card{padding:14px}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .back{min-height:44px;display:inline-flex;align-items:center}
+    .btn,.picker,select,input[type=file],input[type=text],input[type=number]{min-height:44px}
+    select,.picker select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  }
 </style>
 </head>
 <body>
@@ -316,18 +323,50 @@
 
     /* Whisper 吃 16kHz 單聲道 Float32。重取樣不用自己寫：把 AudioContext 建成
        16000Hz，decodeAudioData 就會把解出來的音訊重取樣到這個頻率。
-       降混的 sqrt(2) 係數照 transformers.js 官方 load_audio 的做法。 */
+       降混的 sqrt(2) 係數照 transformers.js 官方 load_audio 的做法。
+       超過兩聲道時照 Web Audio 的 5.1 → 單聲道係數：電影的對白幾乎都在中央聲道
+       （第 3 個），只取左右兩個等於把對白丟掉。第 4 個是重低音，不混。 */
     function downmixToMono(decoded) {
       if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
       var scale = Math.sqrt(2);
       var left = decoded.getChannelData(0);
       var right = decoded.getChannelData(1);
       var mono = new Float32Array(left.length);
+      if (decoded.numberOfChannels > 2) {
+        var peak = 0;
+        var quad = decoded.numberOfChannels === 4;
+        for (var c = 0; c < decoded.numberOfChannels; c += 1) {
+          var gain = quad ? 0.5 : c < 2 ? Math.SQRT1_2 : c === 2 ? 1 : c === 3 ? 0 : 0.5;
+          var data = decoded.getChannelData(c);
+          for (var n = 0; n < mono.length; n += 1) mono[n] += gain * data[n];
+        }
+        for (var p = 0; p < mono.length; p += 1) peak = Math.max(peak, Math.abs(mono[p]));
+        if (peak > 1) for (var q = 0; q < mono.length; q += 1) mono[q] /= peak;
+        return mono;
+      }
       for (var i = 0; i < left.length; i += 1) mono[i] = (scale * (left[i] + right[i])) / 2;
       return mono;
     }
 
+    /* 哪幾句要轉繁體。原本是「整份合起來只要有一個假名就全部不轉」，於是中文影片裡一句
+       日文歌名就讓整份停在簡體。假名句是少數時逐句判斷；過半就當作日文（韓文）內容，
+       整份不動——那裡面全是漢字的句子也是日文。 */
+    function traditionalMask(texts) {
+      var foreign = 0, written = 0;
+      texts.forEach(function (text) {
+        var kana = /[\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af\u1100-\u11ff]/.test(text);
+        if (kana) foreign += 1;
+        if (kana || /[\u3400-\u9fff]/.test(text)) written += 1;
+      });
+      var mostlyForeign = foreign * 2 >= written;
+      return texts.map(function (text) {
+        return (foreign === 0 || !mostlyForeign) && needsTraditionalConversion(text);
+      });
+    }
+
     var helpers = {
+      downmixToMono: downmixToMono,
+      traditionalMask: traditionalMask,
       MIN_CUE_SECONDS: MIN_CUE_SECONDS,
       formatSrtTime: formatSrtTime,
       normalizeChunks: normalizeChunks,
@@ -458,11 +497,12 @@
 
       function toTraditionalChunks(chunks) {
         var list = Array.isArray(chunks) ? chunks : [];
-        var joined = list.map(function (chunk) { return String(chunk && chunk.text || ""); }).join("");
-        if (!needsTraditionalConversion(joined)) return Promise.resolve(list);
+        var mask = traditionalMask(list.map(function (chunk) { return String(chunk && chunk.text || ""); }));
+        if (mask.indexOf(true) < 0) return Promise.resolve(list);
         return loadConverter()
           .then(function (convert) {
-            return list.map(function (chunk) {
+            return list.map(function (chunk, index) {
+              if (!mask[index]) return chunk;
               return { start: chunk.start, end: chunk.end, text: convert(String(chunk.text == null ? "" : chunk.text)) };
             });
           })
@@ -484,6 +524,16 @@
       function finishRun() {
         var spent = stopTicker();
         setState(runState, "完成 · 共 " + describeElapsed(spent), "ok");
+      }
+
+      function failEngine(message) {
+        busy = false;
+        stopTicker();
+        modelReady = false;
+        loadBtn.disabled = false;
+        setState(engineState, "失敗：" + message, "error");
+        setState(runState, "已中止", "error");
+        syncRunButton();
       }
 
       function ensureWorker() {
@@ -569,15 +619,13 @@
             return;
           }
 
-          if (data.type === "error") {
-            busy = false;
-            stopTicker();
-            modelReady = false;
-            loadBtn.disabled = false;
-            setState(engineState, "失敗：" + data.message, "error");
-            setState(runState, "已中止", "error");
-            syncRunButton();
-          }
+          if (data.type === "error") failEngine(data.message);
+        });
+        // 引擎檔本身載不到（離線、被擋）時不會有任何 message，沒有這個就會一直數秒
+        worker.addEventListener("error", function (event) {
+          worker.terminate();
+          worker = null;
+          failEngine(event.message || "辨識引擎載不到，請確認網路後再試一次");
         });
         return worker;
       }
@@ -586,6 +634,8 @@
 
       function syncRunButton() {
         runBtn.disabled = busy || !fileInput.files || !fileInput.files.length;
+        // 跑到一半換檔的話，舊檔的逐字稿會用新檔名匯出
+        fileInput.disabled = busy;
       }
 
       loadBtn.addEventListener("click", function () {

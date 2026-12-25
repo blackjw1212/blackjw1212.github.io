@@ -86,9 +86,16 @@ function sessionClosed(now) {
   return taipei.getUTCHours() * 60 + taipei.getUTCMinutes() >= 13 * 60 + 30;
 }
 
+function taipeiDate(now) {
+  return new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+}
+
 export async function fetchMisQuotes(codes, fetchImpl = fetch, now = new Date()) {
   const found = new Map();
-  if (!sessionClosed(now)) return found;
+  // 半夜到開盤前 MIS 給的還是前一個交易日的收盤，那是定案的數字、可以用；
+  // 只有「報價日就是今天、而且還沒收盤」的才是盤中價。
+  const closed = sessionClosed(now);
+  const today = taipeiDate(now);
   const ask = async (prefix, list) => {
     if (!list.length) return;
     const channels = list.map((code) => `${prefix}_${code}.tw`).join("|");
@@ -106,6 +113,7 @@ export async function fetchMisQuotes(codes, fetchImpl = fetch, now = new Date())
       const close = parseNumber(item && item.z);
       const date = parseTradingDate(item && item.d);
       if (!STOCK_CODES.has(code) || close == null || !date || found.has(code)) continue;
+      if (!closed && date >= today) continue;
       const previousClose = parseNumber(item && item.y);
       found.set(code, {
         code,
@@ -202,7 +210,13 @@ export function mergeFeed(previous, fetched, now) {
   const fetchedCodes = new Set();
   for (const row of fetchedEod) {
     const code = String((row && row.code) || "");
-    if (STOCK_CODES.has(code)) { eodMap[code] = row; fetchedCodes.add(code); }
+    if (!STOCK_CODES.has(code)) continue;
+    fetchedCodes.add(code);
+    // openapi 收盤後到深夜還是前一天的。已經存了比較新的收盤就不要倒退——
+    // 實測 2026-12-09 05:09 那班把 12-08 的收盤換回 12-07，9～12 月共發生 11 次
+    const kept = eodMap[code];
+    if (kept && kept.date && row.date && kept.date > row.date) continue;
+    eodMap[code] = row;
   }
   const eod = Object.values(eodMap).sort((a, b) => String(a.code).localeCompare(String(b.code)));
   const fullyFresh = [...STOCK_CODES].every((code) => fetchedCodes.has(code));

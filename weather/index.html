@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>天氣與海象｜BJKW</title>
+<link rel="canonical" href="/weather/">
 <link rel="icon" href="/assets/images/favicon.ico" sizes="any">
 <link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/images/apple-touch-icon.png" sizes="180x180">
@@ -32,7 +33,7 @@
   --border-strong: rgba(0,0,0,.15);
   --txt:           #0F1923;
   --txt-2:         #435360;
-  --txt-3:         #7A909F;
+  --txt-3:         #566B79;   /* 對白底、頁底、淺灰磚都 ≥ 4.5:1；這頁常在太陽下看 */
   --accent:        #1A73C8;
   --accent-dim:    rgba(26,115,200,.12);
   --link:          #1A73C8;
@@ -1257,6 +1258,8 @@ body {
   .tide-type { font-size: 13px; }
   .tide-ht   { font-size: 16px; }
 }
+  .home-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:var(--txt-3);text-decoration:none}
+  .home-link:hover{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -1276,6 +1279,7 @@ body {
   <div id="content">
     <div class="err-box"><span class="spinner"></span> 連線中央氣象署 API…</div>
   </div>
+  <a class="home-link" href="/">&larr; 回控制台 /</a>
 </div>
 
 <script>
@@ -1355,10 +1359,12 @@ function cacheAge(ts) {
 }
 
 /* 嘗試 API，失敗回傳有效暫存；沒有資料時保留錯誤狀態 */
-async function tryFetch(ep, params, cacheKey) {
+async function tryFetch(ep, params, cacheKey, { save = true, check = null } = {}) {
   try {
     const data = await apiFetch(ep, params);
-    saveCache(cacheKey, data);
+    // HTTP 200 但內容是錯誤訊息：當成抓取失敗，不可以讀成「沒有資料＝沒有警報」
+    if (data?.success === "false" || data?.success === false || (check && !check(data))) throw new Error(`${ep} 回應內容不完整`);
+    if (save) saveCache(cacheKey, data);
     return { data, cached: false, ok: true, error: null };
   } catch(e) {
     const hit = loadCache(cacheKey);
@@ -1380,9 +1386,15 @@ async function tryFileFetch(dataId, params, cacheKey) {
 }
 
 /* ─── API ────────────────────────────────────────────────── */
+// 任何一份 feed 卡住都不可以讓整頁停在「載入中」。逾時就走既有的失敗路徑（暫存或降級）
+const FETCH_TIMEOUT_MS = 20000;
+function timeoutSignal() {
+  return typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : undefined;
+}
 async function apiFetch(ep, params) {
   const p = new URLSearchParams(params || {});
   const r = await fetch(`${WEATHER_PROXY_BASE}/api/${encodeURIComponent(ep)}?${p}`, {
+    signal: timeoutSignal(),
     headers: { "Accept": "application/json" },
   });
   if (!r.ok) throw new Error(`${ep} HTTP ${r.status}`);
@@ -1391,6 +1403,7 @@ async function apiFetch(ep, params) {
 async function fileFetch(dataId, params = {}) {
   const p = new URLSearchParams(params || {});
   const r = await fetch(`${WEATHER_PROXY_BASE}/file/${encodeURIComponent(dataId)}?${p}`, {
+    signal: timeoutSignal(),
     headers: { "Accept": "application/json" },
   });
   if (!r.ok) throw new Error(`${dataId} HTTP ${r.status}`);
@@ -1730,12 +1743,33 @@ async function fallbackWeatherForecast() {
   };
 }
 
+function dropOtherTownCaches(keepKey) {
+  for (const cfg of TOWN_FORECAST_ENDPOINTS) {
+    const key = cacheKey("weather-full", cfg.endpoint);
+    if (key === keepKey) continue;
+    try { localStorage.removeItem(`${CACHE_NS}_${key}`); } catch(e) { /* 讀寫不了就算了 */ }
+  }
+}
+
+/* 沒抓到的縣市裡，哪些可能才是使用者真正的所在地。沿海預報點在外海，抓寬一點；
+   沒有沿海點的縣市（南投、嘉義市、臺北市）用包圍它的縣市判斷。 */
+const NEARBY_COUNTY_KM = 40;
+function nearbyFailedCounties(configs, weatherInfo) {
+  const pos = weatherInfo?.gpsPos;
+  if (!pos) return [];
+  return asArray(weatherInfo.failedCounties).filter(county => {
+    const pts = configs.filter(c => c.county === (INLAND_COUNTY_COAST[county] || county)
+      && Number.isFinite(c.lat) && Number.isFinite(c.lon));
+    return !pts.length || pts.some(c => distanceKm(pos.lat, pos.lon, c.lat, c.lon) <= NEARBY_COUNTY_KM);
+  });
+}
+
 async function resolveGpsWeatherForecast() {
   const pos = await getGpsPosition();
   if (!pos) return { ...(await fallbackWeatherForecast()), gpsPos: null };
 
   const feeds = await Promise.all(TOWN_FORECAST_ENDPOINTS.map(cfg =>
-    tryFetch(cfg.endpoint, {}, cacheKey("weather-full", cfg.endpoint))
+    tryFetch(cfg.endpoint, {}, cacheKey("weather-full", cfg.endpoint), { save: false })
       .then(result => ({ cfg, result }))
   ));
   const towns = [];
@@ -1761,7 +1795,13 @@ async function resolveGpsWeatherForecast() {
   }
   towns.sort((a, b) => a.distanceKm - b.distanceKm);
   const nearest = towns[0];
-  if (!nearest) return { ...(await fallbackWeatherForecast()), gpsPos: pos };
+  const failedCounties = feeds.filter(f => !f.result.data).map(f => f.cfg.county);
+  if (!nearest) return { ...(await fallbackWeatherForecast()), gpsPos: pos, failedCounties };
+  // 只暫存所在縣市那一份：22 縣市全存會塞爆同一個網域共用的 localStorage
+  const keepKey = cacheKey("weather-full", nearest.endpoint);
+  dropOtherTownCaches(keepKey);
+  if (!nearest.result.cached) saveCache(keepKey, nearest.data);
+  nearest.failedCounties = failedCounties;
   return { ...nearest, gps: true, gpsPos: pos };
 }
 
@@ -1841,7 +1881,26 @@ function bftBadge(b) {
   const cls = b <= 3 ? "b-ok" : b <= 4 ? "b-caution" : "b-danger";
   return `<span class="badge ${cls}">${b}級 ${bftLabel(b)}</span>`;
 }
+/* 初判只能用「現在」的資料。觀測超過 90 分鐘就不算即時；沿海預報每 3 小時一筆，
+   要從現在這一段接續到 6 小時後，中間缺一段就不能說「未來 6 小時」如何。 */
+const OBS_FRESH_MS = 90 * 60000;
+function isFreshObs(obsAt, n) {
+  return !Number.isNaN(obsAt.getTime()) && n - obsAt <= OBS_FRESH_MS;
+}
+function marineCoversWindow(times, n) {
+  const step = 3 * 3600000;
+  if (!times.length || Math.abs(n - times[0]) > step) return false;
+  if (times.some((t, i) => i > 0 && t - times[i - 1] > step)) return false;
+  return times.at(-1).getTime() > n.getTime() + step;
+}
+/* 缺資料時不可以說「可以」，但手上的數字已經超標時要照講，不可以因為缺另一項就降成「看資料」 */
+function shoreDecisionFromRules(maxWaveHeight, maxBft, hasMissingData) {
+  if (maxBft >= 7 || maxWaveHeight >= 2.5) return { cls: "danger", main: "先暫緩" };
+  if (maxBft >= 5 || maxWaveHeight >= 1.5) return { cls: "caution", main: "看場況" };
+  return hasMissingData ? { cls: "unknown", main: "看資料" } : { cls: "ok", main: "可岸釣" };
+}
 function boatDecisionFromRules(maxWaveHeight, maxBft, hasMissingData) {
+  if (maxWaveHeight > BOAT_WAVE_LIMIT || maxBft > BOAT_BFT_LIMIT) return { cls: "caution", main: "暫緩" };
   if (hasMissingData) return { cls: "unknown", main: "資料不足" };
   return maxWaveHeight <= BOAT_WAVE_LIMIT && maxBft <= BOAT_BFT_LIMIT
     ? { cls: "ok", main: "可出船" }
@@ -2299,7 +2358,9 @@ document.addEventListener("toggle", event => {
 }, true);
 
 /* ─── 主要載入函式 ────────────────────────────────────────── */
+let lastLoadAt = 0;
 async function loadAll() {
+  lastLoadAt = Date.now();
   const select  = document.getElementById("coastSelect");
   const content = document.getElementById("content");
   const meta    = document.getElementById("meta");
@@ -2316,14 +2377,18 @@ async function loadAll() {
       tryFileFetch(COAST_DATA_ID, {}, cacheKey("coast", COAST_DATA_ID)),
       tryFetch("O-A0001-001", {}, "obs"),
       resolveGpsWeatherForecast(),
-      tryFetch("W-C0033-001", {}, "warn-county"),
-      tryFetch("W-C0034-001", {}, "warn-typhoon"),
+      tryFetch("W-C0033-001", {}, "warn-county", { check: d => Array.isArray(d?.records?.location) }),
+      tryFetch("W-C0034-001", {}, "warn-typhoon", { check: d => Boolean(d?.records) }),
     ]);
 
     const coastConfigs = buildCoastConfigs(coastRes.data);
     const selectedCoast = resolveSelectedCoast(coastConfigs, weatherInfo);
+    // 所在縣市那份可能剛好沒抓到，這時「最近的鄉鎮」會落到隔壁縣市——要講出來，也不可以記住
+    const doubtfulCounties = nearbyFailedCounties(coastConfigs, weatherInfo);
     // 只記錄定位推得的結果，手動選取不可污染這條退路
-    if (weatherInfo.gpsPos && !manualCoastLabel) saveAutoCoastName(selectedCoast.label);
+    if (!doubtfulCounties.length) {
+      if (weatherInfo.gpsPos && !manualCoastLabel) saveAutoCoastName(selectedCoast.label);
+    }
     renderCoastSelect(coastConfigs, selectedCoast.label, true);
 
     const [tideRes, astroRes] = await Promise.all([
@@ -2348,6 +2413,8 @@ async function loadAll() {
       [weatherInfo.gps ? "GPS天氣" : "東區天氣", weatherInfo.result],
       ["潮汐", tideRes],
       ["日出日落", astroRes],
+      ["天氣警特報", warnRes],
+      ["颱風消息", typhoonRes],
     ].filter(([, r]) => !r.ok && !r.data).map(([name]) => name);
 
     const obs   = obsRes.data;
@@ -2394,10 +2461,10 @@ async function loadAll() {
         const rain = validRain(we.Now?.Precipitation); // 當日降水量（O-A0001-001 說明文件），不是即時雨量
         const obsAt = new Date(s.ObsTime?.DateTime);
         if (!Number.isNaN(obsAt.getTime()) && (!latestObsAt || obsAt > latestObsAt)) latestObsAt = obsAt;
-        const staleObs = !Number.isNaN(obsAt.getTime()) && n - obsAt > 90 * 60000;
+        const staleObs = !isFreshObs(obsAt, n);
         const wx   = valid(we.Weather) || "—";
         const b    = bft(wspd);
-        if (b != null && (maxObsBft == null || b > maxObsBft)) maxObsBft = b;
+        if (!staleObs && b != null && (maxObsBft == null || b > maxObsBft)) maxObsBft = b;
         const dirStr = windDirText(wdir);
         const { pressure, gust } = stationExtras(we);
         const extraMeta = [
@@ -2408,7 +2475,7 @@ async function loadAll() {
           <span class="row-name">${esc(name)}</span>
           <span class="row-detail">
             <span class="row-main">${wxIcon(wx)} ${esc(wx)} · ${esc(dirStr)}風 ${show(wspd, "m/s")}</span>
-            <span class="row-meta">${show(temp, "°C")} · 今日雨量 ${showRain(rain)}${extraMeta}${staleObs ? ` · ${fmtTime(obsAt)} 觀測` : ""}</span>
+            <span class="row-meta">${show(temp, "°C")} · 今日雨量 ${showRain(rain)}${extraMeta}${staleObs ? ` · ${Number.isNaN(obsAt.getTime()) ? "觀測時間不明" : `${fmtDate(twDateKey(obsAt))} ${fmtTime(obsAt)} 觀測`}，不納入初判` : ""}</span>
           </span>
           ${bftBadge(b)}
         </div>`;
@@ -2475,6 +2542,7 @@ async function loadAll() {
     const curSlot = seaSlots.findLastIndex(({ dt }) => dt <= n);
     const marineSlots = seaSlots.slice(Math.max(0, curSlot))
       .filter(({ dt }) => dt.getTime() <= n.getTime() + 6 * 3600000);
+    let marineComplete = marineCoversWindow(marineSlots.map(({ dt }) => dt), n);
     for (const { k, dt } of marineSlots) {
       const spd  = sea["風速"]?.[k];
       const wdir = sea["風向"]?.[k];
@@ -2487,6 +2555,7 @@ async function loadAll() {
       const waveH = valid(wave?.WaveHeight);
       const waveN = waveH != null ? parseFloat(waveH) : null;
       if (waveN != null && !Number.isNaN(waveN) && (maxWaveHeight == null || waveN > maxWaveHeight)) maxWaveHeight = waveN;
+      if (bftN == null || waveN == null || Number.isNaN(waveN)) marineComplete = false;
       const waveMeta = [
         valid(waveDir?.WaveDirection) ? `浪向 ${esc(waveDir.WaveDirection)}` : "",
         valid(wavePeriod?.WavePeriod) ? `週期 ${esc(wavePeriod.WavePeriod)}s` : "",
@@ -2659,7 +2728,9 @@ async function loadAll() {
     if (maxObsBft == null) missingSafetyData.push("即時觀測風速");
     if (maxFcstBft == null) missingSafetyData.push("海風預報風速");
     if (maxWaveHeight == null) missingSafetyData.push(`${selectedCoast.baseTown}浪高`);
-    const maxBft = missingSafetyData.length ? null : Math.max(maxObsBft, maxFcstBft);
+    if (maxFcstBft != null && maxWaveHeight != null && !marineComplete) missingSafetyData.push("未來 6 小時完整的風浪預報");
+    // Math.max(null, 3) 是 3：缺一邊時用另一邊，缺不缺由 missingSafetyData 說
+    const maxBft = Math.max(maxObsBft, maxFcstBft);
     const tideWindows = dryTides
       .map(({ dt, h }) => ({
         s: new Date(dt.getTime() - 2 * 3600000),
@@ -2672,21 +2743,12 @@ async function loadAll() {
     const tideWindowText = nextTideWindow
       ? `${fmtTime(nextTideWindow.s)}-${fmtTime(nextTideWindow.e)}`
       : tideWindows.length ? "今日已過" : "—";
-    const windMetricText = missingSafetyData.length ? "—" : `${maxObsBft}/${maxFcstBft}級`;
+    const windMetricText = maxObsBft == null && maxFcstBft == null ? "—" : `${maxObsBft ?? "—"}/${maxFcstBft ?? "—"}級`;
     const waveMetricText = maxWaveHeight == null ? "—" : `${maxWaveHeight.toFixed(1)}m`;
 
-    let shoreDecision;
-    if (missingSafetyData.length) {
-      shoreDecision = { cls: "unknown", main: "看資料" };
-    } else {
-      shoreDecision = maxBft >= 7 || maxWaveHeight >= 2.5
-        ? { cls: "danger", main: "先暫緩" }
-        : maxBft >= 5 || maxWaveHeight >= 1.5
-          ? { cls: "caution", main: "看場況" }
-          : { cls: "ok", main: "可岸釣" };
-    }
+    let shoreDecision = shoreDecisionFromRules(maxWaveHeight, maxBft, missingSafetyData.length > 0);
     /* 警特報是判斷的下限：只會把初判往嚴格調，不會放寬 */
-    const warnCounties = [...new Set([selectedCoast.county, weatherInfo.county].filter(Boolean))];
+    const warnCounties = [...new Set([selectedCoast.county, weatherInfo.county, ...doubtfulCounties].filter(Boolean))];
     const hazards = countyHazards(warnRes.data, warnCounties);
     const typhoons = activeTyphoonAlerts(typhoonRes.data, n);
     const warnFloor = warningFloor(hazards, typhoons);
@@ -2706,7 +2768,7 @@ async function loadAll() {
       <div class="decision-main">${d.main}</div>
     </div>`;
     const quickNoteHtml = esc(warnNote) + (missingSafetyData.length
-      ? `缺少 ${missingSafetyData.join("、")}，出船顯示資料不足。`
+      ? `缺少 ${missingSafetyData.join("、")}，初判不會顯示「可以」。`
       : "出船看未來6小時：浪≤0.5m、風≤3級；岸釣另看潮窗。");
     const quickSummaryHtml = `<div class="quick-summary">
       <div class="quick-kicker">今日初判</div>
@@ -2740,10 +2802,17 @@ async function loadAll() {
            <span>部分資料無法取得，目前顯示暫存資料（${cacheAge(cacheTs)}）。請確認網路後重新整理。</span>
          </div>`
       : "";
-    const errorBannerHtml = failedFeeds.length
+    // 這一條手機也看得到（.quick-note 在 520px 以下是隱藏的），影響初判的缺漏都要在這裡講
+    const errorNotes = [
+      failedFeeds.length ? `部分資料載入失敗：${failedFeeds.join("、")}。` : "",
+      !warnRes.data || !typhoonRes.data ? "初判未納入警特報，請先到氣象署確認。" : "",
+      doubtfulCounties.length ? `${doubtfulCounties.join("、")}的鄉鎮預報沒有載入，所在地可能判斷成隔壁縣市，請自行確認地區。` : "",
+      missingSafetyData.length ? `初判缺少${missingSafetyData.join("、")}。` : "",
+    ].filter(Boolean);
+    const errorBannerHtml = errorNotes.length
       ? `<div class="cache-banner">
            <span class="cb-icon">⚠</span>
-           <span>部分資料載入失敗：${esc(failedFeeds.join("、"))}。相關區塊與快速判斷已保守降級。</span>
+           <span>${esc(errorNotes.join(""))}</span>
          </div>`
       : "";
 
@@ -2852,10 +2921,18 @@ window.WeatherApp = { helpers: {
   readStoredFix, rememberFix, getGpsPosition,
   tideNowState, maxTideRange, oceanCurrent, stationExtras,
   countyHazards, activeTyphoonAlerts, warningFloor, applyWarningFloor,
+  isFreshObs, marineCoversWindow, shoreDecisionFromRules, boatDecisionFromRules, nearbyFailedCounties,
   nearestEntry, parseForecast, bft, bftLabel, fmtTime, floorHour, tideHeight,
 } };
 
-if (!window.__WEATHER_SKIP_AUTO_INIT__) loadAll();
+// 加到主畫面的頁面隔天從背景叫回來時不會重新載入，初判會停在昨天。切回來超過 30 分鐘就重抓
+const RELOAD_AFTER_MS = 30 * 60000;
+if (!window.__WEATHER_SKIP_AUTO_INIT__) {
+  loadAll();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - lastLoadAt > RELOAD_AFTER_MS) loadAll();
+  });
+}
 </script>
 </body>
 </html>

@@ -29,6 +29,9 @@ test("market-52w.json holds well-formed buckets inside the retention window", as
   const floor = retentionFloor(feed.tradeDate);
   assert.match(floor, MONTH_KEY, "保留界線算不出來的話下面每一條都是空的");
 
+  // 這幾個鍵是「哪些事做過了」的唯一依據，寫回檔案的程式漏帶就會重複還原或漏補，而數字看起來仍然正常
+  for (const key of ["adjusted", "seededThrough", "pendingDays"]) assert.ok(key in acc, `market-52w.json 少了 ${key}`);
+  const newestClose = Object.values(feed.marketDates).sort().pop();
   const codes = Object.keys(acc.stocks);
   assert.ok(codes.length > 1000, `存檔只剩 ${codes.length} 檔，上游大概崩了`);
 
@@ -44,7 +47,9 @@ test("market-52w.json holds well-formed buckets inside the retention window", as
       assert.match(month, MONTH_KEY, `${code}: 月鍵 ${month} 格式異常`);
       // 這一條是「距一年高」會不會拿一年多以前的高點當分母的唯一守門
       assert.ok(month >= floor, `${code}: 月桶 ${month} 超出保留界線 ${floor}`);
-      assert.ok(month <= feed.tradeDate.slice(0, 7), `${code}: 月桶 ${month} 在未來`);
+      // 用兩市場裡**比較新**的收盤日：tradeDate 取的是較舊的，月初第一個交易日只有上市換日時，
+      // 上市的新月桶會被誤判成「在未來」、整班資料丟掉（2026-10-01 06:44Z 那班實際發生過）
+      assert.ok(month <= newestClose.slice(0, 7), `${code}: 月桶 ${month} 在未來`);
       const bucket = entry.m[month];
       assert.ok(Array.isArray(bucket) && bucket.length === 2, `${code} ${month}: 桶必須是 [hi, lo]`);
       const [hi, lo] = bucket;

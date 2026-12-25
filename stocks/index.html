@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>股票觀測｜AI 供應鏈</title>
 <meta name="description" content="股票觀測，以 AI 供應鏈為目前觀察主題，呈現全自動觀察門檻、核心與衛星配置、收盤資料與股票觀察清單。" />
+<link rel="canonical" href="/stocks/">
 <link rel="icon" href="/assets/images/favicon.ico" sizes="any">
 <link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/images/favicon-32x32.png" type="image/png" sizes="32x32">
@@ -58,7 +59,8 @@
   .btn{font-family:"Roboto Mono",monospace;font-size:12px;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:8px 13px;cursor:pointer;min-height:36px}
   .btn:hover{border-color:var(--amber);color:var(--amber)}
   input,select{font-family:"Roboto Mono",monospace;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:7px 9px;font-size:13px}
-  input:focus,select:focus{outline:none;border-color:var(--amber)}
+  input:focus,select:focus{border-color:var(--amber)}
+  input:focus-visible,select:focus-visible,th[data-sort]:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 
   .table-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
   table{width:100%;border-collapse:collapse;margin-top:0;font-size:13px;min-width:1020px}
@@ -121,7 +123,7 @@
     .header-shell{flex-direction:column;align-items:stretch}
     .header-markets{width:100%;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
     .market-card{min-height:72px}
-    .table-scroll{display:none}
+    .table-scroll,.desk-only{display:none}
     .stock-cards{display:block}
     .stock-card .stock-tv-link{min-height:44px}
     .btn{min-height:44px}
@@ -129,6 +131,15 @@
     .row-del{min-height:44px}
     .watch-row .count{margin-left:0;width:100%}
     /* 實測 375px 還漏了兩個：頁首通往 /market/ 的連結 26px、加標的輸入框 34px */
+    .profile a{min-height:44px;display:inline-flex;align-items:center}
+    #watchAdd{min-height:44px}
+  }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .stock-card .stock-tv-link{min-height:44px}
+    .btn{min-height:44px}
+    .row-del{min-height:44px}
     .profile a{min-height:44px;display:inline-flex;align-items:center}
     #watchAdd{min-height:44px}
   }
@@ -144,6 +155,7 @@
       <div class="profile">
         <span class="tagp">定位 <b>自訂觀察清單</b></span>
         <a href="/market/">ETF 推薦與全市場清單 →</a>
+        <a href="/">← 回控制台</a>
       </div>
     </div>
     <aside id="headerMarketQuotes" class="header-markets" aria-label="市場指數" aria-live="polite">
@@ -167,7 +179,7 @@
 <main class="wrap">
   <section aria-labelledby="scoreHeading">
     <h2 id="scoreHeading">股票觀察清單 <em>WATCHLIST</em></h2>
-    <p class="hint">欄位與<a href="/market/">全市場清單</a>一致，點表頭可排序；點代碼開 TradingView。
+    <p class="hint">欄位與<a href="/market/">全市場清單</a>一致<span class="desk-only">，點表頭可排序</span>；點代碼開 TradingView。
       收盤與漲跌%取自當日 13:30 快照或收盤資料，PE／PB／殖利率／距一年高／成交額取自全市場 feed；
       距一年高已還原配股、面額變更與減資，現金股利不還原。成交額是交易所公布的成交金額。
       PE／PB／殖利率照交易所原值顯示；配股或減資之後交易所仍以舊股數的每股數字計算時，數字旁標 ⚠，原因在表格上指上去可看、手機卡片直接列在下方。</p>
@@ -1034,7 +1046,7 @@ function stockSnapshot(stock, rawState){
     date:isoDateOf(today.date) || "",
     src:today.src || "",
     hasPrice:close != null,
-    dayPct:previous && previous !== 0 && change != null ? roundNumber(change / previous * 100, 2) : null,
+    dayPct:previous && previous !== 0 && change != null ? roundNumber(change / previous * 100, 1) : null, // 只四捨五入一次；先取兩位再取一位會把 2.246 印成 2.3
   };
 }
 
@@ -1297,6 +1309,7 @@ function addWatch(code){
   const clean = String(code || "").trim().toUpperCase();
   const note = $("watchNote");
   const say = function(text){ if (note) note.textContent = text; };
+  if (blockedByShared()) return false;
   if (!/^\d{4}[A-Z]?$/.test(clean)) return say("代碼格式不對，要 4 位數字（如 2454）。"), false;
   if (watchlist.some(function(entry){return entry.code === clean;})) return say(clean + " 已經在清單裡。"), false;
   if (watchlist.length >= MAX_WATCHLIST) return say("清單上限 " + MAX_WATCHLIST + " 檔。"), false;
@@ -1307,7 +1320,21 @@ function addWatch(code){
   return true;
 }
 
+// 網址帶來的清單還在預覽時，加減任何一檔都會把整份預覽寫進本機、蓋掉使用者自己的清單
+function blockedByShared(){
+  if (!sharedWatchlist) return false;
+  const note = $("watchNote");
+  if (note) note.textContent = "目前是網址帶來的清單預覽，先按「套用」或「保留我的清單」，再增減標的。";
+  return true;
+}
+
 function removeWatch(code){
+  if (blockedByShared()) return;
+  if (watchlist.length === 1) {
+    const note = $("watchNote");
+    if (note) note.textContent = "清單至少要留一檔（清空會回到預設清單）；先加入別的再移除 " + code + "。";
+    return;
+  }
   applyWatchlist(watchlist.filter(function(entry){return entry.code !== code;}));
   const note = $("watchNote");
   if (note) note.textContent = "已移除 " + code + "。";
@@ -1560,7 +1587,14 @@ function bindSortHead(){
   if (!table || !table.querySelectorAll) return;
   for (const th of table.querySelectorAll("th")) {
     const key = th.getAttribute("data-sort");
-    if (key) th.addEventListener("click", function(){ setSort(key); });
+    if (!key) continue;
+    th.addEventListener("click", function(){ setSort(key); });
+    if (th.setAttribute) th.setAttribute("tabindex", "0");
+    th.addEventListener("keydown", function(event){
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      setSort(key);
+    });
   }
 }
 

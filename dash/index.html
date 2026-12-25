@@ -482,6 +482,7 @@ const RPM_SCALE = {
 // 速度條每一段的高度（佔條高的比例），由左往右遞增做出斜坡
 const BAR_MIN_H = 0.42;
 const STILL_KMH = 5;                // 低於步行速度的讀數在機車儀表上沒有意義
+const LEG_MIN_KMH = 10;             // 走完一段（位移超過精度半徑）的最低時速，低於它就是漂移
 const MOVING_STREAK = 2;            // 連續幾筆都在動才承認，單筆雜訊不讓數字跳出來
 const AUTO_PAUSE_MS = 20000;        // 這麼久沒有確認移動就自動停止記錄
 const IDLE_DOWNGRADE_MS = 120000;   // 靜止這麼久就把定位降級省電
@@ -606,6 +607,37 @@ function movementBetween(prev, next){
     Number.isFinite(nextAcc) ? nextAcc : 0
   );
   return { moving: meters > noise, meters };
+}
+
+// 每秒一筆定位時，兩筆之間的位移幾乎一定小於精度半徑（25 km/h 一秒只走 7m、精度 8m），
+// 逐筆比的話騎多久都是 0 km/h、0 公尺。所以改跟「錨點」比：錨點停在原地，
+// 直到累積位移真的超過精度半徑才前進到新位置，這算走完一段。
+//
+// 三件事擋住室內漂移：
+//   1. 要連走 MOVING_STREAK 段，而且「上上個錨點到現在」的淨位移也要接近兩段相加——
+//      跳出去又跳回來是兩段，但淨位移是零。
+//   2. 走一段的時速要到 LEG_MIN_KMH：實測室內漂移換算約 7 km/h。
+//      該走出去的時間過了還沒走出去，錨點就地重設，不讓慢慢漂累積成一段。
+//   3. 兩個錨點之間維持「在動」也是同一個期限，過了就歸零。
+function stepAnchor(track, fix, kmh){
+  const prev = track || { anchor: null, before: null, streak: 0, lastT: null };
+  if (!prev.anchor) return { anchor: fix, before: null, streak: 0, moving: false, leg: 0, lastT: fix.t };
+  const move = movementBetween(prev.anchor, fix);
+  const secondsSince = (t) => (numOrNaN(fix.t) - numOrNaN(t)) / 1000;
+  const dt = secondsSince(prev.anchor.t);
+  const noise = Math.max(numOrNaN(prev.anchor.accuracy) || 0, numOrNaN(fix.accuracy) || 0);
+  const limit = Math.max(3, 1.5 * noise * MS_TO_KMH / LEG_MIN_KMH);
+  if (move.moving) {
+    // 手機停著時可能好幾分鐘不送定位，那段空檔不能算進「走這一段花的時間」；
+    // 空檔之後的第一段改看裝置自己報的速度
+    const afterGap = secondsSince(prev.lastT) > limit && numOrNaN(kmh) >= LEG_MIN_KMH;
+    const fastEnough = dt > 0 && (move.meters / dt) * MS_TO_KMH >= LEG_MIN_KMH;
+    const net = !prev.before || haversineMeters(prev.before, fix) > 1.8 * noise; // 直線前進的兩段必然 ≥ 2 倍，折返則遠小於
+    const streak = (fastEnough || afterGap) && net ? prev.streak + 1 : 0;
+    return { anchor: fix, before: prev.anchor, streak, moving: streak >= MOVING_STREAK, leg: move.meters, lastT: fix.t };
+  }
+  if (dt > limit) return { anchor: fix, before: null, streak: 0, moving: false, leg: 0, lastT: fix.t };
+  return { ...prev, moving: prev.streak >= MOVING_STREAK, leg: 0, lastT: fix.t };
 }
 
 // 三個條件都要過才承認在動：夠快、位移超過雜訊、而且不是單筆跳點。
@@ -886,7 +918,7 @@ const prefs = { unit: "kmh", zeroOffset: 0, bestTopSpeed: 0, bestLeanLeft: 0, be
 
 let wakeState = "idle";
 let lastOrientation = null;
-let movingStreak = 0;
+let moveTrack = null;               // stepAnchor 的狀態：錨點、前一個錨點、連續段數
 // 軌跡點。座標真的會落地，清除的唯一入口是「清除本趟」。
 let trackPoints = [];
 let trackUnsaved = 0;
@@ -1205,13 +1237,11 @@ function applyFix(fix){
 
   // 一個移動判定同時決定三件事：顯示速度、里程累加、極速更新。
   // 三者分開判斷過，結果就是速度歸零了里程還在漲。
-  const move = movementBetween(gpsState.lastFix, fix);
-  movingStreak = move.moving ? movingStreak + 1 : 0;
-  const confirmed = move.moving && movingStreak >= MOVING_STREAK;
-
   let kmh = Number.isFinite(fix.kmh) ? fix.kmh : null;
   if (kmh === null) kmh = speedFromFixes(gpsState.lastFix, fix);
-  kmh = stillFilter(kmh, move.moving, movingStreak);
+  moveTrack = stepAnchor(moveTrack, fix, kmh);
+  const confirmed = moveTrack.moving;
+  kmh = stillFilter(kmh, confirmed, moveTrack.streak);
   gpsState.rawKmh = kmh;
   gpsState.moving = confirmed;
   gpsState.kmh = emaSmooth(gpsState.kmh, kmh, EMA_ALPHA);
@@ -1227,7 +1257,7 @@ function applyFix(fix){
     setGpsMode("high");
 
     // 精度差的跳點會一次灌進幾百公尺，擋掉
-    if (move.meters < 500) tripState.distanceM += move.meters;
+    if (moveTrack.leg < 500) tripState.distanceM += moveTrack.leg;
     // 極速吃平滑後的值，但只在確認在動時才更新——否則停下來後殘值還會把它推高
     if (Number.isFinite(gpsState.kmh) && gpsState.kmh > tripState.topSpeed) tripState.topSpeed = gpsState.kmh;
   }
@@ -1620,7 +1650,9 @@ async function pollObdCycle(){
   if (obdTick % 4 === 0) wanted.push(cold);
   obdTick += 1;
   for (const pid of wanted) {
-    if (obdState.supported.length && !obdState.supported.includes(pid)) continue;
+    // 0100 的 bitmap 只涵蓋 PID 01–20（十六進位）。0142 電壓、012F 油量不在它的範圍，
+    // 不在清單裡不代表車子不支援，照問就好（不支援時會回 NO DATA）
+    if (parseInt(pid.slice(2), 16) <= 0x20 && obdState.supported.length && !obdState.supported.includes(pid)) continue;
     applyObdReading(pid, await obd.ask(pid));
   }
   scheduleRender();
@@ -1723,7 +1755,7 @@ let mockObd = false;
 function setGpsMode(next){
   if (mockMode || gps.getMode() === next) return;
   gps.setMode(next);
-  movingStreak = 0;
+  if (moveTrack) moveTrack = { ...moveTrack, before: null, streak: 0 };
 }
 
 function commitBests(){
@@ -1760,7 +1792,7 @@ function resetTrip(){
   sensorState.peakRight = 0;
   // 這兩個沒清的話，下一筆定位會拿舊的基準點比對而誤判成移動
   gpsState.lastFix = null;
-  movingStreak = 0;
+  moveTrack = null;
   // 這是使用者刪掉已落地座標的唯一入口，免責裡有指名這顆按鈕
   clearTrack();
   scheduleRender();
@@ -1860,7 +1892,7 @@ const dashApp = {
   getState: () => ({ gps: gpsState, sensor: sensorState, trip: tripState, prefs, gpsMode: gps.getMode(), track: trackPoints, obd: obdState }),
   helpers: {
     numOrNaN, msToKmh, kmhToMph, formatSpeed, emaSmooth, haversineMeters, speedFromFixes,
-    movementBetween, stillFilter, ledStates, overStates, speedColor,
+    movementBetween, stepAnchor, stillFilter, ledStates, overStates, speedColor,
     shouldAppendPoint, thinTrack, trackBounds, trackPolyline,
     isAllowedObdCommand, parseObdFrame, pidPayload, decodePid, milState, supportedPids, scaleColor,
     barSegmentHeight, barScaleValues,

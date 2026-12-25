@@ -150,6 +150,13 @@
     .cards{gap:10px}
     .card{padding:14px}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .back{min-height:44px;display:inline-flex;align-items:center}
+    .btn,.picker,select,input[type=file],input[type=text],input[type=number]{min-height:44px}
+    select,.picker select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  }
 </style>
 </head>
 <body>
@@ -505,6 +512,37 @@
     return baseName(sourceName) + (suffix || "") + "." + ext;
   }
 
+  /* 同名的輸出補「 (2)」：ZIP 裡同名會互相蓋掉，清單列兩個、解開只剩一個 */
+  function uniqueName(name, taken) {
+    var used = {};
+    taken.forEach(function (n) { used[n.toLowerCase()] = true; });
+    if (!used[name.toLowerCase()]) { return name; }
+    var dot = name.lastIndexOf(".");
+    var stem = dot > 0 ? name.slice(0, dot) : name;
+    var ext = dot > 0 ? name.slice(dot) : "";
+    for (var i = 2; ; i += 1) {
+      var candidate = stem + " (" + i + ")" + ext;
+      if (!used[candidate.toLowerCase()]) { return candidate; }
+    }
+  }
+
+  /* CSV 沒有型別。交給函式庫猜的話，0912345678 會少掉開頭的 0、19 位數的編號會失真、
+     3-4 會變成日期。只有「寫成數字再寫回來一字不差」的才當數字，其餘留文字。 */
+  function csvCellValue(text) {
+    var t = String(text);
+    return /^-?\d+(\.\d+)?$/.test(t) && String(Number(t)) === t ? Number(t) : t;
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function friendlyError(err) {
+    var message = err && err.message ? err.message : String(err);
+    if (/password|encrypted/i.test(message)) { return "這份 PDF 有加密或限制編輯，這裡解不開。請先用原本的軟體另存成沒有保護的版本。"; }
+    return message;
+  }
+
   function formatBytes(bytes) {
     var n = Number(bytes);
     if (!isFinite(n) || n < 0) { return "-"; }
@@ -555,14 +593,15 @@
     var text = String(spec == null ? "" : spec).trim();
     if (!text) { return all; }
     var picked = {};
-    var parts = text.split(/[,，\s]+/);
+    // 「1 - 3」中間有空格時，先黏回去再切；不然那個單獨的 - 會被讀成「全部」
+    var parts = text.replace(/\s*-\s*/g, "-").split(/[,，\s]+/);
     for (i = 0; i < parts.length; i += 1) {
       var part = parts[i];
       if (!part) { continue; }
       var match = part.match(/^(\d+)?\s*-\s*(\d+)?$/);
       var from;
       var to;
-      if (match) {
+      if (match && (match[1] || match[2])) {
         from = match[1] ? parseInt(match[1], 10) : 1;
         to = match[2] ? parseInt(match[2], 10) : total;
       } else if (/^\d+$/.test(part)) {
@@ -713,6 +752,9 @@
     baseName: baseName,
     outputName: outputName,
     formatBytes: formatBytes,
+    uniqueName: uniqueName,
+    csvCellValue: csvCellValue,
+    friendlyError: friendlyError,
     describeElapsed: describeElapsed,
     clampQuality: clampQuality,
     fitDimensions: fitDimensions,
@@ -979,6 +1021,12 @@
     async function addFiles(list, replace) {
       var incoming = Array.prototype.slice.call(list || []);
       if (!incoming.length) { return; }
+      // 轉檔中途換掉清單的話，後面的輸出會掛上新檔案的名字
+      if (busy) {
+        fileInput.value = "";
+        setState(runState, "還在轉檔，等這批完成再加檔案", "");
+        return;
+      }
       if (replace) { entries = []; clearResults(); }
       for (var i = 0; i < incoming.length; i += 1) {
         var file = incoming[i];
@@ -1013,7 +1061,8 @@
     /* 匯出時 revokeObjectURL 不能緊接在 click() 後面同步呼叫：那會安靜地
        取消掉自己剛觸發的下載。這裡的 url 一直留著給使用者重複點，
        只在清空結果時才回收。 */
-    function addResult(name, blob) {
+    function addResult(rawName, blob) {
+      var name = uniqueName(rawName, results.map(function (item) { return item.name; }));
       var url = URL.createObjectURL(blob);
       results.push({ name: name, blob: blob, url: url });
       if (results.length === 1) { resultList.innerHTML = ""; }
@@ -1386,7 +1435,7 @@
         progress(i, entries.length, entries[i].file.name);
         await yieldToUi();
         var bytes = new Uint8Array(await entries[i].file.arrayBuffer());
-        var src = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+        var src = await PDFLib.PDFDocument.load(bytes);
         var pages = await out.copyPages(src, src.getPageIndices());
         pages.forEach(function (page) { out.addPage(page); });
       }
@@ -1399,7 +1448,7 @@
       var PDFLib = await loadPdfLib();
       for (var i = 0; i < entries.length; i += 1) {
         var bytes = new Uint8Array(await entries[i].file.arrayBuffer());
-        var src = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+        var src = await PDFLib.PDFDocument.load(bytes);
         var count = src.getPageCount();
         for (var p = 0; p < count; p += 1) {
           progress(p, count, entries[i].file.name + " 第 " + (p + 1) + " 頁");
@@ -1418,7 +1467,7 @@
       var PDFLib = await loadPdfLib();
       for (var i = 0; i < entries.length; i += 1) {
         var bytes = new Uint8Array(await entries[i].file.arrayBuffer());
-        var src = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+        var src = await PDFLib.PDFDocument.load(bytes);
         var picked = parsePageRanges(opts.pageSpec, src.getPageCount());
         var wanted = picked;
         if (opts.pageAction === "drop") {
@@ -1438,7 +1487,7 @@
       var PDFLib = await loadPdfLib();
       for (var i = 0; i < entries.length; i += 1) {
         var bytes = new Uint8Array(await entries[i].file.arrayBuffer());
-        var doc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+        var doc = await PDFLib.PDFDocument.load(bytes);
         var wanted = parsePageRanges(opts.pageSpec, doc.getPageCount());
         wanted.forEach(function (index) {
           var page = doc.getPage(index);
@@ -1463,7 +1512,7 @@
         if (target === "html") {
           var html = await mammoth.convertToHtml({ arrayBuffer: buffer });
           var page = "<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"UTF-8\">\n" +
-            "<title>" + baseName(name) + "</title>\n" +
+            "<title>" + escapeHtml(baseName(name)) + "</title>\n" +
             "<style>body{max-width:46em;margin:2em auto;padding:0 1em;font-family:system-ui,sans-serif;line-height:1.7}" +
             "table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}img{max-width:100%}</style>\n" +
             "</head>\n<body>\n" + html.value + "\n</body>\n</html>\n";
@@ -1539,9 +1588,37 @@
         var buffer = await entry.file.arrayBuffer();
         var text = new TextDecoder(opts.encoding, { fatal: false }).decode(buffer);
         if (text.charCodeAt(0) === 0xfeff) { text = text.slice(1); }
-        return { XLSX: XLSX, book: XLSX.read(text, { type: "string" }) };
+        var csvBook = XLSX.read(text, { type: "string", raw: true });
+        eachCell(csvBook, function (cell) {
+          var value = csvCellValue(cell.v);
+          if (typeof value === "number") { cell.t = "n"; cell.v = value; }
+        });
+        return { XLSX: XLSX, book: csvBook };
       }
-      return { XLSX: XLSX, book: XLSX.read(new Uint8Array(await entry.file.arrayBuffer()), { type: "array" }) };
+      return { XLSX: XLSX, book: XLSX.read(new Uint8Array(await entry.file.arrayBuffer()), { type: "array", cellNF: true }) };
+    }
+
+    function eachCell(book, visit) {
+      book.SheetNames.forEach(function (name) {
+        var sheet = book.Sheets[name];
+        Object.keys(sheet).forEach(function (key) { if (key.charAt(0) !== "!") { visit(sheet[key]); } });
+      });
+    }
+
+    /* Excel 的日期存的是序號，直接輸出 JSON 會變成 46027 這種數字 */
+    function datesToText(XLSX, book) {
+      var date1904 = !!(book.Workbook && book.Workbook.WBProps && book.Workbook.WBProps.date1904);
+      eachCell(book, function (cell) {
+        if (cell.t !== "n" || !cell.z || !XLSX.SSF.is_date(cell.z)) { return; }
+        var d = XLSX.SSF.parse_date_code(cell.v, { date1904: date1904 });
+        if (!d) { return; }
+        var two = function (n) { return ("0" + n).slice(-2); };
+        var time = two(d.H) + ":" + two(d.M) + ":" + two(Math.floor(d.S));
+        var day = d.y + "-" + two(d.m) + "-" + two(d.d);
+        cell.t = "s";
+        delete cell.z;   // 還帶著日期格式的文字格，函式庫會輸出 null
+        cell.v = cell.v < 1 ? time : (d.H || d.M || d.S ? day + " " + time : day);
+      });
     }
 
     async function sheetsConvert(target, opts) {
@@ -1562,6 +1639,7 @@
           continue;
         }
         if (target === "json") {
+          datesToText(XLSX, book);
           var bundle = {};
           names.forEach(function (name) {
             bundle[name] = XLSX.utils.sheet_to_json(book.Sheets[name], { defval: null });
@@ -1572,10 +1650,10 @@
         }
         if (target === "html") {
           var parts = names.map(function (name) {
-            return "<h2>" + name + "</h2>\n" + XLSX.utils.sheet_to_html(book.Sheets[name]);
+            return "<h2>" + escapeHtml(name) + "</h2>\n" + XLSX.utils.sheet_to_html(book.Sheets[name]);
           });
           var page = "<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"UTF-8\">\n" +
-            "<title>" + baseName(source) + "</title>\n" +
+            "<title>" + escapeHtml(baseName(source)) + "</title>\n" +
             "<style>body{margin:2em;font-family:system-ui,sans-serif}table{border-collapse:collapse;margin-bottom:2em}" +
             "td,th{border:1px solid #999;padding:3px 7px}</style>\n</head>\n<body>\n" +
             parts.join("\n") + "\n</body>\n</html>\n";
@@ -1584,7 +1662,7 @@
         }
         names.forEach(function (name) {
           var csv = XLSX.utils.sheet_to_csv(book.Sheets[name]);
-          var suffix = names.length > 1 ? "-" + name.replace(/[^\w一-鿿-]+/g, "_") : "";
+          var suffix = names.length > 1 ? "-" + name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_") : "";
           addResult(outputName(source, "csv", suffix),
             new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
         });
@@ -1639,7 +1717,7 @@
         delivered = true;
       } catch (err) {
         progressBars.innerHTML = "";
-        setState(runState, "失敗：" + (err && err.message ? err.message : String(err)), "error");
+        setState(runState, "失敗：" + friendlyError(err), "error");
       } finally {
         busy = false;
         runBtn.disabled = entries.length === 0;

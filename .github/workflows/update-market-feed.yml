@@ -26,6 +26,11 @@ permissions:
   contents: write
   actions: write   # 派工 Pages 部署用；沒有它 gh workflow run 會 403
 
+# 同一支不要同時跑兩份：兩邊都改同一份單行 JSON，後推的那份 rebase 必定衝突、整班丟掉
+concurrency:
+  group: update-market-feed-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   update-market-feed:
     runs-on: ubuntu-latest
@@ -139,10 +144,18 @@ jobs:
           fi
       # ETF 引擎失敗不得連坐個股 feed：這步容錯。ETF 檔案維持上次 commit 的內容，
       # 下一步的 schema 驗證會檢查那份舊檔並通過，個股 feed 照常更新。
+      # 上限 5 分鐘：實測最久 3 分 12 秒（2026-12-22，被原本的 3 分鐘砍掉）。
       - name: Generate ETF feed
+        id: etf
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: node scripts/update-etf-feed.mjs --bulk /tmp/bulk.json
+      # 失敗或逾時時把 ETF 那幾份還原成上次 commit 的版本。寫到一半的 JSON，或「成分股換新了、
+      # feed 還是舊的」都會讓下面的驗證變紅，連帶丟掉這一班的個股行情。
+      - name: Restore ETF files if the ETF step failed
+        if: steps.etf.outcome != 'success'
+        timeout-minutes: 1
+        run: git checkout -- data/etf-feed.json data/etf-div-history.json data/etf-holdings.json
       # 驗證兩份 feed（含逐市場筆數下限）。原本 commit 步驟掛 if: always()，
       # 驗證失敗仍會把劣化資料推上去；改為驗證是 commit 的前置條件——
       # 失敗時什麼都不推，保留上一次的好資料，並讓這班 CI 紅燈。

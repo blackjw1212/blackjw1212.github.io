@@ -10,9 +10,14 @@ permissions:
   contents: write
   actions: write   # 派工 Pages 部署用；沒有它 gh workflow run 會 403
 
+concurrency:
+  group: update-stock-risk-feed-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   update-feed:
     runs-on: ubuntu-latest
+    timeout-minutes: 15   # 平常一分鐘內；沒有這行會等到 GitHub 預設的 6 小時
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v5

@@ -12,7 +12,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { field, parseNumber, roundNumber } from "./update-stock-risk-feed.mjs";
-import { rocToIso, monthKey, normalizeMiIndex } from "./update-market-feed.mjs";
+import { rocToIso, monthKey, normalizeMiIndex, withTimeout, dropIfOlder } from "./update-market-feed.mjs";
 
 const FEED_FILE = new URL("../data/etf-feed.json", import.meta.url);
 const HISTORY_FILE = new URL("../data/etf-div-history.json", import.meta.url);
@@ -78,12 +78,14 @@ const BROWSER_HEADERS = {
 // 與 update-market-feed 相同的重試策略（TPEX 在 runner 上常見連線中斷）
 export async function fetchJson(url, attempt = 1, maxAttempt = 3, baseDelayMs = 800) {
   try {
-    const response = await fetch(url, { headers: { Accept: "application/json", ...BROWSER_HEADERS } });
-    if (response.status >= 400 && response.status < 500) {
-      throw Object.assign(new Error(`${url} returned HTTP ${response.status}`), { fatal: true });
-    }
-    if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
-    return await response.json();
+    return await withTimeout(async (signal) => {
+      const response = await fetch(url, { headers: { Accept: "application/json", ...BROWSER_HEADERS }, signal });
+      if (response.status >= 400 && response.status < 500) {
+        throw Object.assign(new Error(`${url} returned HTTP ${response.status}`), { fatal: true });
+      }
+      if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
+      return await response.json();
+    }, url);
   } catch (error) {
     if (error.fatal || attempt >= maxAttempt) throw error;
     await new Promise((resolve) => setTimeout(resolve, baseDelayMs * Math.pow(2, attempt - 1)));
@@ -92,9 +94,11 @@ export async function fetchJson(url, attempt = 1, maxAttempt = 3, baseDelayMs = 
 }
 
 async function fetchText(url) {
-  const response = await fetch(url, { headers: BROWSER_HEADERS });
-  if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
-  return await response.text();
+  return withTimeout(async (signal) => {
+    const response = await fetch(url, { headers: BROWSER_HEADERS, signal });
+    if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
+    return await response.text();
+  }, url);
 }
 
 // 「115年08月11日」→ "2026-08-11"。獨立於 rocToIso（純數字版被既有測試鎖定，不動）。
@@ -724,6 +728,19 @@ export const ANNUAL_GAP_MAX_DAYS = 430;
 // 2026-12-23 同一天就有 5 檔。距最近一次除息滿 350 天的就是上一輪的同一次，不算。
 export const SAME_CYCLE_DAYS = 350;
 
+// 反方向：今年那次比去年晚幾天時，去年那次已滿一年掉出窗口、今年的還沒來，中間就少算一次。
+// 年配的整筆消失、半年配砍半（回推 2026 一整年共 849 個「檔×日」如此）。所以剛滿一年的先留著，
+// 等今年對應的那次除息才換掉；過了 CYCLE_GRACE_DAYS 還沒來就當作停配。
+export const CYCLE_GRACE_DAYS = 20;
+function awaitingThisYear(ex, dates, tradeDate) {
+  if (ex <= addDays(tradeDate, -365 - CYCLE_GRACE_DAYS)) return false;
+  const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
+  const next = dates.find((d) => d > ex);
+  // 「對應的那次」可以提早多少：配息間隔的一半、最多 45 天（月配只有 15 天，才不會把 11 月當成 12 月）
+  const early = next ? Math.min(45, days(ex, next) / 2) : 45;
+  return !dates.some((d) => d <= tradeDate && days(ex, d) >= 365 - early);
+}
+
 // 除息日序列 → 頻率。三段以上取中位數（不被改制前後的一段帶走）；只有兩段時中位數
 // 等於挑其中一段，季節性的半年配（124／240 天）會被挑錯，所以取平均。
 // 雙月配（約 60 天）獨立一級：00907、00930 一年配 6 次，原本印成「季配」。
@@ -747,8 +764,9 @@ export function deriveDividend(entry, historyStart, tradeDate) {
   // 窗口是 (去年今天, 今天]，**左邊不含**。兩端都含的話，每年同一天除息的基金在那一天
   // 會同時算進去年與今年兩筆：2026-08～12 實測 195 次，例如 00971 在 2026-12-16 印出
   // 12.96%，前後兩天都是 6% 左右；月配的則是 13 個月的配息。
+  const allDates = Object.keys(entry.events).sort();
   const events = Object.entries(entry.events)
-    .filter(([ex]) => ex > minIso && ex <= tradeDate)
+    .filter(([ex]) => ex <= tradeDate && (ex > minIso || awaitingThisYear(ex, allDates, tradeDate)))
     .sort(([a], [b]) => a.localeCompare(b));
   if (!events.length) return null;
   const sameCycle = addDays(events[events.length - 1][0], -SAME_CYCLE_DAYS);
@@ -978,7 +996,7 @@ async function main() {
         }
       }
       if (!payload) payload = toBulkRows(await fetchJson(source));
-      fetched = normalizeEtfBulkRows(payload, key);
+      fetched = dropIfOlder(normalizeEtfBulkRows(payload, key), previousFeed.marketDates && previousFeed.marketDates[key]);
     } catch (error) {
       errors.push({ source: label, message: error.message });
     }

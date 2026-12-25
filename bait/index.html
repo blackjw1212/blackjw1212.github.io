@@ -260,6 +260,20 @@
     .field select,.row-unit{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
     .card{padding:14px}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .topbar a{min-height:44px;display:inline-flex;align-items:center}
+    .tabbar .tab{min-height:44px;padding:8px 10px;white-space:nowrap}
+    .check{min-height:44px;padding:6px 0}
+    .check input{width:20px;height:20px}
+    .btn,.btn.small{min-height:44px}
+    .kind-switch button{min-height:44px}
+    .step,.row-amount,.row-unit{min-height:44px}
+    .step{width:44px}
+    .field select,.field input[type=number],.field input[type=text],.field input[type=date],.field input[type=file],.field textarea{min-height:44px}
+    .field select,.row-unit{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  }
 </style>
 </head>
 <body>
@@ -770,8 +784,23 @@
       version: STATE_VERSION,
       exportedAt: todayISO(),
       items: (state && state.items) || [],
-      recipes: (state && state.recipes) || []
+      recipes: (state && state.recipes) || [],
+      // 少了這兩個，匯到新手機後刪掉的預設配方會復活、修過的預設值會再改一次
+      dismissedSeedIds: (state && state.dismissedSeedIds) || [],
+      appliedFixes: (state && state.appliedFixes) || []
     };
+  }
+
+  /* 加減鈕。「−」永遠不可以變多：原本下限是一整格（50 g），預設配方裡的 6 g、31 g
+     按一下反而變成 50 g。小於一格時改成減半，最少留 0.1。 */
+  function steppedAmount(amount, direction, size) {
+    var next = amount + direction * size;
+    if (direction < 0 && next <= 0) next = Math.max(Math.min(amount, 0.1), amount / 2);
+    return Math.round(next * 100) / 100;
+  }
+
+  function parsedHas(text, key) {
+    try { return Array.isArray(JSON.parse(String(text))[key]); } catch (error) { return false; }
   }
 
   /* 匯入的檔案是不可信輸入：先確認是本頁的格式與版本，再逐欄 sanitize。
@@ -987,6 +1016,7 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
     sanitizeState: sanitizeState,
     emptyDraft: emptyDraft,
     exportPayload: exportPayload,
+    steppedAmount: steppedAmount,
     importPayload: importPayload,
     mergeSeed: mergeSeed,
     mergeSummary: mergeSummary,
@@ -1505,8 +1535,7 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
         var detail = state.draft.items[Number(target.getAttribute("data-at"))];
         if (!detail) return;
         var size = stepOf(detail.unit);
-        var next = detail.amount + Number(target.getAttribute("data-step")) * size;
-        detail.amount = Math.max(size, Math.round(next * 100) / 100);
+        detail.amount = steppedAmount(detail.amount, Number(target.getAttribute("data-step")), size);
         save();
         renderMix();
       });
@@ -2041,7 +2070,7 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
           return esc(cup.label + " " + cup.parts.map(function (part) { return part.name + " " + trimNum(part.grams, 2) + " g"; }).join("＋")
             + (cup.water ? "／" + cup.water : "") + " " + (cup.cost === null ? "算不出來" : "$" + money(cup.cost)));
         }).join("；") + "。</p>";
-        html += '<p class="stage-note">用剩的溶液密封冷藏、儘快用完；混濁、長白色東西或有怪味就整杯倒掉。能放幾天沒有查到資料，最省事的是每次只溶當次要用的量。</p>';
+        html += '<p class="stage-note">用剩的溶液密封冷藏、儘快用完；混濁、長白色東西或有怪味就整杯倒掉。半胱胺酸那杯例外：當天用完，不要留。能放幾天沒有查到資料，最省事的是每次只溶當次要用的量。</p>';
       }
       html += "</div>";
 
@@ -2246,9 +2275,12 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
           return;
         }
         /* 覆寫之前先留一份現況，按錯了還救得回來。 */
-        undoSnapshot = JSON.parse(JSON.stringify({ items: state.items, recipes: state.recipes }));
+        undoSnapshot = JSON.parse(JSON.stringify({ items: state.items, recipes: state.recipes, dismissedSeedIds: state.dismissedSeedIds, appliedFixes: state.appliedFixes, draft: state.draft }));
         state.items = result.state.items;
         state.recipes = result.state.recipes;
+        // 舊備份沒有這兩欄，那就留著本機的
+        if (parsedHas(reader.result, "dismissedSeedIds")) state.dismissedSeedIds = result.state.dismissedSeedIds;
+        if (parsedHas(reader.result, "appliedFixes")) state.appliedFixes = result.state.appliedFixes;
         var known = {};
         for (var i = 0; i < state.items.length; i += 1) known[state.items[i].id] = true;
         state.draft = sanitizeRecipe(state.draft, known) || emptyDraft();
@@ -2276,7 +2308,7 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
        「按這顆就是把預設的都給我」——那是錯的：使用者刪掉一份預設配方，按一下
        補齊它就復活，等於刪不掉。刪除是使用者的決定，補齊不該推翻它。 */
     $("reseed").addEventListener("click", function () {
-      undoSnapshot = JSON.parse(JSON.stringify({ items: state.items, recipes: state.recipes, dismissedSeedIds: state.dismissedSeedIds }));
+      undoSnapshot = JSON.parse(JSON.stringify({ items: state.items, recipes: state.recipes, dismissedSeedIds: state.dismissedSeedIds, appliedFixes: state.appliedFixes, draft: state.draft }));
       var report = mergeSeed(state, SEED);
       var summary = mergeSummary(report);
       if (!summary) {
@@ -2305,6 +2337,8 @@ var SEED_FIXES = [{"id":"item-krill-phoenix:name:1","itemId":"item-krill-phoenix
       state.items = undoSnapshot.items;
       state.recipes = undoSnapshot.recipes;
       if (undoSnapshot.dismissedSeedIds) state.dismissedSeedIds = undoSnapshot.dismissedSeedIds;
+      if (undoSnapshot.appliedFixes) state.appliedFixes = undoSnapshot.appliedFixes;
+      if (undoSnapshot.draft) state.draft = undoSnapshot.draft;
       undoSnapshot = null;
       $("undoImport").hidden = true;
       save();

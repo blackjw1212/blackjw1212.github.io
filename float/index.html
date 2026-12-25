@@ -68,7 +68,10 @@
   .filters select:focus-visible,.filters input:focus-visible{outline:3px solid rgba(103,199,229,.75);outline-offset:2px}
 
   .table-wrap{overflow-x:auto}
-  table{width:100%;border-collapse:collapse;font-size:13px}
+  /* 沒有下限的話，手機上文字欄會被壓到一行一個字（G10 那列高 621px）。黏住標記欄才知道在看哪一列 */
+  table{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
+  table.wide{min-width:900px}
+  .table-wrap th:first-child,.table-wrap td:first-child{position:sticky;left:0;background:var(--surface);z-index:1}
   th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
   th{color:var(--faint);font-size:12px;font-weight:700;white-space:nowrap}
   td.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;text-align:right;white-space:nowrap}
@@ -142,6 +145,15 @@
        （不可用 SVG data URI：它需要的 xmlns 是一個外部網址字串）。 */
     .field select,.filters select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .topbar a{min-height:44px;display:inline-flex;align-items:center}
+    .tabbar .tab{min-height:44px}
+    .step{min-width:44px;min-height:44px}
+    .field select,.filters select,.filters input[type=text]{min-height:44px}
+    .field select,.filters select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  }
 </style>
 </head>
 <body>
@@ -153,7 +165,7 @@
       <h1>浮標配鉛</h1>
     </div>
     <nav class="topnav" aria-label="快速導覽">
-      <a href="/">/</a>
+      <a href="/">首頁</a>
       <a href="/bait/">/bait/</a>
       <a href="/weather/">/weather/</a>
       <a href="/dash/">/dash/</a>
@@ -189,8 +201,8 @@
         <input type="text" id="shotQuery" inputmode="search" placeholder="例如 3B、G5、1号" autocomplete="off">
       </label>
     </div>
-    <div class="table-wrap">
-      <table>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="咬鉛對照表，可左右捲動">
+      <table class="wide">
         <thead>
           <tr><th>標記</th><th class="num">公克</th><th>系列</th><th>可信度</th><th>其他來源值</th><th>備註</th><th>來源</th></tr>
         </thead>
@@ -203,7 +215,7 @@
   <section class="card" id="panelFloats" role="tabpanel" aria-labelledby="tabFloats" hidden>
     <h2>浮標號數與負荷</h2>
     <p class="lead">浮標標示的號數，講的是它<b>吃得下同名咬鉛</b>。除此之外還留有一段餘浮力，<span id="residualLead">各廠設定不同</span>——所以標示 3B 的浮標，實際浮力接近 3B ＋ 餘浮力。</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="浮標號數表，可左右捲動">
       <table>
         <thead>
           <tr><th>標記</th><th class="num">負荷</th><th>浮沉</th><th>典型場景</th><th>可信度</th><th>來源</th></tr>
@@ -619,7 +631,9 @@
       .map((f) => `<option value="${esc(f.label)}">${esc(f.label)}｜${fmtGrams(f.loadGrams)}</option>`)
       .join("");
     if (!usable.some((f) => f.label === state.floatLabel)) {
-      state.floatLabel = usable.length ? usable[0].label : "";
+      // 預設 B：排在最前面的「0」備註寫著不掛鉛，配上預設餘浮力會建議一顆它說不該掛的鉛
+      const preferred = usable.find((f) => f.label === "B") || usable[0];
+      state.floatLabel = preferred ? preferred.label : "";
     }
     $("floatPick").value = state.floatLabel;
 
@@ -702,7 +716,9 @@
     } else {
       const tail = suggestion.diff <= TOLERANCE
         ? "剛好補平。"
-        : `補完仍差 ${fmtGrams(suggestion.diff)}——咬鉛是離散級距，湊不到剛好是常態。`;
+        : state.mainLabel && suggestion.diff > 1
+          ? `補完仍差 ${fmtGrams(suggestion.diff)}——主鉛太輕，換大一號的主鉛才補得到。`
+          : `補完仍差 ${fmtGrams(suggestion.diff)}——咬鉛是離散級距，湊不到剛好是常態。`;
       const parts = [];
       if (suggestion.mainSinker) parts.push(`母線主鉛 <b>${esc(suggestion.mainSinker)}</b>`);
       if (suggestion.labels.length) parts.push(`子線咬鉛 <b>${suggestion.labels.map(esc).join(" ＋ ")}</b>`);

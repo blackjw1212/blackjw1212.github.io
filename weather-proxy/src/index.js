@@ -32,6 +32,11 @@ const ALLOWED_FILE_ENDPOINTS = new Set([
   "F-D0047-095",
 ]);
 
+// 頁面用得到的查詢參數就這幾個。其餘一律丟掉：任意參數都轉送的話，
+// 隨便加一個 ?x=1 就是新的 cache key，每次都會打到氣象署、吃掉金鑰的額度。
+const ALLOWED_PARAMS = new Set(["LocationName", "CountyName", "timeFrom", "timeTo"]);
+const UPSTREAM_TIMEOUT_MS = 15000;
+
 function corsHeaders(env, request) {
   const origin = request.headers.get("Origin") || "";
   const allowedOrigin = env.ALLOWED_ORIGIN || "https://blackjw1212.github.io";
@@ -63,7 +68,11 @@ function jsonResponse(body, status, env, request, extraHeaders = {}) {
 
 function getEndpoint(pathname, prefix) {
   if (!pathname.startsWith(prefix)) return "";
-  return decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+|\/+$/g, "");
+  try {
+    return decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+|\/+$/g, "");
+  } catch {
+    return ""; // 壞掉的 % 編碼當成不存在的端點
+  }
 }
 
 export default {
@@ -101,7 +110,7 @@ export default {
     const upstream = new URL(`${upstreamBase.replace(/\/+$/, "")}/${endpoint}`);
 
     for (const [key, value] of url.searchParams) {
-      if (key.toLowerCase() === "authorization") continue;
+      if (!ALLOWED_PARAMS.has(key)) continue;
       upstream.searchParams.set(key, value);
     }
     upstream.searchParams.set("Authorization", env.CWA_API_KEY);
@@ -129,9 +138,16 @@ export default {
       });
     }
 
-    const upstreamResponse = await fetch(upstream, {
-      headers: { "Accept": "application/json" },
-    });
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(upstream, {
+        headers: { "Accept": "application/json" },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+      return jsonResponse({ error: timedOut ? "upstream_timeout" : "upstream_unreachable" }, timedOut ? 504 : 502, env, request);
+    }
 
     const responseHeaders = {
       "Content-Type": upstreamResponse.headers.get("Content-Type") || "application/json; charset=utf-8",

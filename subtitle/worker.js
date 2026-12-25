@@ -63,9 +63,17 @@ async function pickDevice() {
   return "wasm";
 }
 
-async function ensureTranscriber() {
-  if (transcriber) return transcriber;
+// 載入中再按一次「辨識」時要等同一份，不可以再建一個——兩個模型同時在記憶體裡會 bad_alloc
+let transcriberLoading = null;
+function ensureTranscriber() {
+  if (transcriber) return Promise.resolve(transcriber);
+  if (!transcriberLoading) {
+    transcriberLoading = createTranscriber().finally(() => { transcriberLoading = null; });
+  }
+  return transcriberLoading;
+}
 
+async function createTranscriber() {
   // 對稱於 ensureTranslator 的釋放：翻譯過之後再辨識下一個檔案，兩個模型又會
   // 同時在記憶體裡。少了這段，第二次辨識就會 std::bad_alloc。
   if (translator) {

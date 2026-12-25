@@ -136,6 +136,14 @@
     .track{grid-template-columns:28px minmax(0,1fr);padding:8px 10px}
     .track-side{grid-column:2;justify-content:flex-start}
   }
+  /* 橫放手機與平板比上面的斷點寬，手指還是一樣粗：尺寸規則在觸控裝置上一律生效。
+     只搬尺寸、不搬版面；改上面那段的尺寸時這裡要一起改。 */
+  @media (pointer:coarse){
+    .back{min-height:44px;display:inline-flex;align-items:center}
+    .btn,.picker,select,.dl,input[type=file]{min-height:44px}
+    .check{min-height:44px}
+    select,.picker select{-webkit-appearance:none;appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#8a97a2 50%),linear-gradient(135deg,#8a97a2 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  }
 </style>
 </head>
 <body>
@@ -195,6 +203,7 @@
               <option value="big5">Big5（繁體）</option>
               <option value="gbk">GBK（簡體）</option>
               <option value="shift_jis">Shift_JIS（日文）</option>
+              <option value="windows-1252">西歐（Windows-1252）</option>
               <option value="utf-16le">UTF-16</option>
             </select>
           </label>
@@ -381,7 +390,11 @@
       if (!libs) {
         libs = Promise.all([
           import(LIB + "cue.mjs"), import(LIB + "flac.mjs"), import(LIB + "wav.mjs"), import(LIB + "zip.mjs")
-        ]).then(function (m) { return { cue: m[0], flac: m[1], wav: m[2], zip: m[3] }; });
+        ]).then(function (m) { return { cue: m[0], flac: m[1], wav: m[2], zip: m[3] }; })
+          .catch(function () {
+            libs = null;
+            throw new Error("分割程式載不到，請確認網路後再試一次。連線開過這一頁之後，離線也能用。");
+          });
       }
       return libs;
     }
@@ -422,6 +435,7 @@
       setState(loadState, "");
       cancelBtn.hidden = true;
       startBtn.disabled = true;
+      encodingSelect.value = "auto";
     }
 
     function setSlot(slot, nameEl, metaEl, name, meta, bad) {
@@ -438,6 +452,8 @@
       clearResults();
       setState(loadState, "讀取中…");
       var problems = [];
+      var previousAudio = audio;
+      var previousCue = cueInput;
       try {
         var lib = await loadLibs();
         for (var i = 0; i < files.length; i++) {
@@ -446,6 +462,7 @@
           var kind = classifyFile(f.name, head);
           if (kind === "cue") {
             cueInput = { file: f, bytes: new Uint8Array(await f.arrayBuffer()) };
+            encodingSelect.value = "auto";
           } else if (kind === "flac") {
             var meta = await lib.flac.readFlacMetadata(readRange(f), f.size);
             var si = meta.streamInfo;
@@ -461,6 +478,9 @@
       } catch (err) {
         problems.push(err && err.message ? err.message : String(err));
       }
+      // 換了一張、而且新的音檔自己帶著分軌表：上一張的 .cue 不能再套上去
+      if (previousAudio && audio !== previousAudio && cueInput && cueInput === previousCue
+          && (embeddedCueText() || (audio.kind === "flac" && audio.meta.cueSheet))) { cueInput = null; }
       if (audio) {
         setSlot(audioSlot, audioName, audioMeta, audio.file.name,
           describeFormat(audio.fmt, audio.kind) + " · " + formatDuration(audio.fmt.totalSamples, audio.fmt.sampleRate) + " · " + formatBytes(audio.file.size));
@@ -522,6 +542,12 @@
         plan = { album: album, tracks: planned.tracks, comments: comments, source: source, encoding: encoding, warnings: warnings };
         renderNames();
       } catch (err) {
+        // 編碼選單就在這個要被藏起來的區塊裡：手動選錯時退回自動判斷，不然會卡到重新載入
+        if (cueInput && encodingSelect.value !== "auto") {
+          setState(loadState, "用「" + encodingLabel(encodingSelect.value) + "」讀不出分軌，已改回自動判斷。", "error");
+          encodingSelect.value = "auto";
+          return rebuildPlan();
+        }
         planBox.hidden = true;
         setState(loadState, err && err.message ? err.message : String(err), "error");
         return;
@@ -679,12 +705,14 @@
           worker.terminate();
           worker = null;
           setBusy(false);
+          renderPlan();
           setState(progressState, "失敗：" + msg.message, "error");
         }
       };
       worker.onerror = function (event) {
         if (worker) { worker.terminate(); worker = null; }
         setBusy(false);
+        renderPlan();
         setState(progressState, "背景執行緒出錯：" + (event.message || "無法載入分割程式"), "error");
       };
       worker.postMessage({ file: audio.file, kind: audio.kind, plan: payload, keepPictures: coverCheck.checked, verify: true });
@@ -693,6 +721,7 @@
     function cancel() {
       if (worker) { worker.terminate(); worker = null; }
       setBusy(false);
+      renderPlan();
       setState(progressState, "已停止。已經完成的幾首仍可下載。", "warn");
       if (results.filter(Boolean).length) { zipBtn.hidden = false; }
     }
