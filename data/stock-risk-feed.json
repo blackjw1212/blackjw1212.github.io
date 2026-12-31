@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-12-31T04:16:34.543Z",
-  "eodUpdatedAt": "2026-12-31T04:16:34.543Z",
-  "eodTradingDate": "2026-12-30",
+  "updatedAt": "2026-12-31T12:33:46.414Z",
+  "eodUpdatedAt": "2026-12-31T12:33:46.414Z",
+  "eodTradingDate": "2026-12-31",
   "holdings": [
     "2330",
     "2317",
@@ -21,93 +21,93 @@
     {
       "code": "1519",
       "name": "華城",
-      "close": 650,
-      "change": -21,
-      "date": "2026-12-30"
+      "close": 642,
+      "change": -8,
+      "date": "2026-12-31"
     },
     {
       "code": "2308",
       "name": "台達電",
-      "close": 1090,
-      "change": -10,
-      "date": "2026-12-30"
+      "close": 1115,
+      "change": 25,
+      "date": "2026-12-31"
     },
     {
       "code": "2317",
       "name": "鴻海",
-      "close": 225.5,
-      "change": -3.5,
-      "date": "2026-12-30"
+      "close": 224.5,
+      "change": -1,
+      "date": "2026-12-31"
     },
     {
       "code": "2330",
       "name": "台積電",
-      "close": 2175,
-      "change": 35,
-      "date": "2026-12-30"
+      "close": 2150,
+      "change": -25,
+      "date": "2026-12-31"
     },
     {
       "code": "2356",
       "name": "英業達",
-      "close": 41.05,
-      "change": -0.45,
-      "date": "2026-12-30"
+      "close": 40.65,
+      "change": -0.4,
+      "date": "2026-12-31"
     },
     {
       "code": "2376",
       "name": "技嘉",
-      "close": 259,
-      "change": -1,
-      "date": "2026-12-30"
+      "close": 255,
+      "change": -4,
+      "date": "2026-12-31"
     },
     {
       "code": "2382",
       "name": "廣達",
-      "close": 289,
-      "change": -3,
-      "date": "2026-12-30"
+      "close": 283.5,
+      "change": -5.5,
+      "date": "2026-12-31"
     },
     {
       "code": "3017",
       "name": "奇鋐",
-      "close": 2440,
-      "change": -70,
-      "date": "2026-12-30"
+      "close": 2385,
+      "change": -55,
+      "date": "2026-12-31"
     },
     {
       "code": "3231",
       "name": "緯創",
-      "close": 149.5,
-      "change": -1.5,
-      "date": "2026-12-30"
+      "close": 150.5,
+      "change": 1,
+      "date": "2026-12-31"
     },
     {
       "code": "3324",
       "name": "雙鴻",
-      "close": 814,
-      "change": -66,
-      "date": "2026-12-30"
+      "close": 775,
+      "change": -39,
+      "date": "2026-12-31"
     },
     {
       "code": "3661",
       "name": "世芯-KY",
-      "close": 3920,
-      "change": 65,
-      "date": "2026-12-30"
+      "close": 3965,
+      "change": 45,
+      "date": "2026-12-31"
     },
     {
       "code": "6239",
       "name": "力成",
-      "close": 195,
-      "change": -2,
-      "date": "2026-12-30"
+      "close": 194.5,
+      "change": -0.5,
+      "date": "2026-12-31"
     },
     {
       "code": "6669",
       "name": "緯穎",
-      "close": 1650,
-      "change": 10,
-      "date": "2026-12-30"
+      "close": 1580,
+      "change": -70,
+      "date": "2026-12-31"
     }
   ],
   "yield10y": {
